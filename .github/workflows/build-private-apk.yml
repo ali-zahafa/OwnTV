@@ -30,32 +30,79 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Build ARM APK (arm64-v8a + armeabi-v7a)
+      - name: Configure release signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            echo "KEYSTORE_FILE=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
+            echo "SIGN_MODE=custom" >> "$GITHUB_ENV"
+            echo "Using repository release keystore."
+          else
+            # Generate a self-signed keystore so the R8-shrunk release APK installs directly on Android TV.
+            # For seamless in-place upgrades across future builds, add KEYSTORE_BASE64 / KEYSTORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD secrets.
+            keytool -genkeypair -v \
+              -keystore "$RUNNER_TEMP/temp-release.jks" \
+              -storetype PKCS12 \
+              -alias owntvprivate \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass owntvprivate123 \
+              -keypass owntvprivate123 \
+              -dname "CN=OwnTV Private,O=OwnTV,C=US"
+            echo "KEYSTORE_FILE=$RUNNER_TEMP/temp-release.jks" >> "$GITHUB_ENV"
+            echo "KEYSTORE_PASSWORD=owntvprivate123" >> "$GITHUB_ENV"
+            echo "KEY_ALIAS=owntvprivate" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=owntvprivate123" >> "$GITHUB_ENV"
+            echo "SIGN_MODE=temporary" >> "$GITHUB_ENV"
+            echo "No keystore secrets configured — signed with a temporary self-signed key."
+          fi
+
+      - name: Build ARM Release APK (R8 shrunk, arm64-v8a + armeabi-v7a)
         working-directory: OwnTV
         run: |
           chmod +x ./gradlew
-          ./gradlew -Powntv.corePath=../OwnTV_Core :app:assembleStandardDebug --no-daemon
+          ./gradlew -Powntv.corePath=../OwnTV_Core :app:assembleStandardRelease --no-daemon --stacktrace
 
-      - name: Copy APK
+      - name: Copy APK & measure size
         run: |
           mkdir -p dist
-          cp OwnTV/app/build/outputs/apk/standard/debug/*.apk dist/OwnTV-Private-Filter-arm.apk
+          cp OwnTV/app/build/outputs/apk/standard/release/*.apk dist/OwnTV-Private-Filter-arm-release.apk
+          SIZE=$(du -h dist/OwnTV-Private-Filter-arm-release.apk | awk '{print $1}')
+          echo "APK_SIZE=$SIZE" >> "$GITHUB_ENV"
+          echo "Built Release APK size: $SIZE"
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: OwnTV-Private-Filter-arm
-          path: dist/OwnTV-Private-Filter-arm.apk
+          name: OwnTV-Private-Filter-arm-release
+          path: dist/OwnTV-Private-Filter-arm-release.apk
           retention-days: 90
 
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="private-build-${GITHUB_RUN_NUMBER}"
-          gh release create "$TAG" dist/OwnTV-Private-Filter-arm.apk \
+          TAG="private-release-${GITHUB_RUN_NUMBER}"
+          if [ "$SIGN_MODE" = "custom" ]; then
+            SIGN_NOTE="Signed with your repository release keystore."
+          else
+            SIGN_NOTE="Signed with a temporary self-signed key (installable directly; add KEYSTORE_BASE64 / KEYSTORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD secrets for in-place upgrades across future builds)."
+          fi
+          gh release create "$TAG" dist/OwnTV-Private-Filter-arm-release.apk \
             --repo "${{ github.repository }}" \
             --target "${{ github.sha }}" \
             --prerelease \
-            --title "OwnTV Private APK #${GITHUB_RUN_NUMBER} (Adult Filter + Private Hub)" \
-            --notes "Built from branch feat/adult-filter-private-portal with PIN-locked Adult Content Filter, Private Playlist Hub, External Player Sync, and Daily Now Trending Refresh."
+            --title "OwnTV Private Release #${GITHUB_RUN_NUMBER} (${APK_SIZE})" \
+            --notes "R8-shrunk ARM Release APK (arm64-v8a + armeabi-v7a, size: ${APK_SIZE}) built from feat/adult-filter-private-portal.
+
+${SIGN_NOTE}
+
+Includes:
+- Global Adult Content Filter with 6-digit PIN
+- Private Playlist Hub (Xtream, M3U URL, uploaded M3U file, Stalker)
+- External player progress/history sync & auto-next episode
+- Daily Now Trending auto-refresh & manual refresh"
