@@ -92,17 +92,21 @@ jobs:
           else
             SIGN_NOTE="Signed with a temporary self-signed key (installable directly; add KEYSTORE_BASE64 / KEYSTORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD secrets for in-place upgrades across future builds)."
           fi
+          cat <<EOF > "$RUNNER_TEMP/release-notes.md"
+          R8-shrunk ARM Release APK (arm64-v8a + armeabi-v7a, size: ${APK_SIZE}) built from feat/adult-filter-private-portal.
+
+          ${SIGN_NOTE}
+
+          Includes:
+          - Global Adult Content Filter with 6-digit PIN
+          - Private Playlist Hub (Xtream, M3U URL, uploaded M3U file, Stalker)
+          - External player progress/history sync & auto-next episode
+          - Daily Now Trending auto-refresh & manual refresh
+          EOF
+          sed -i 's/^          //' "$RUNNER_TEMP/release-notes.md"
           gh release create "$TAG" dist/OwnTV-Private-Filter-arm-release.apk \
             --repo "${{ github.repository }}" \
             --target "${{ github.sha }}" \
             --prerelease \
             --title "OwnTV Private Release #${GITHUB_RUN_NUMBER} (${APK_SIZE})" \
-            --notes "R8-shrunk ARM Release APK (arm64-v8a + armeabi-v7a, size: ${APK_SIZE}) built from feat/adult-filter-private-portal.
-
-${SIGN_NOTE}
-
-Includes:
-- Global Adult Content Filter with 6-digit PIN
-- Private Playlist Hub (Xtream, M3U URL, uploaded M3U file, Stalker)
-- External player progress/history sync & auto-next episode
-- Daily Now Trending auto-refresh & manual refresh"
+            --notes-file "$RUNNER_TEMP/release-notes.md"
