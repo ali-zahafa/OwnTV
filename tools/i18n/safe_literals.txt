@@ -384,10 +384,14 @@
 1	technical	app/src/main/java/tv/own/owntv/features/movies/MoviesScreen.kt	◀
 1	preference-key	app/src/main/java/tv/own/owntv/features/pip/PictureInPicture.kt	on_leave
 1	preference-key	app/src/main/java/tv/own/owntv/features/pip/PictureInPicture.kt	owntv_pip
-14	empty	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalConfig.kt	\0
+17	empty	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalConfig.kt	\0
+1	json	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalConfig.kt	$base/api/profiles
 1	json	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalConfig.kt	${type}_$index
+2	json	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalConfig.kt	/api/manifest
+1	json	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalConfig.kt	/api/profiles
 1	json	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalConfig.kt	Playlist ${index + 1}
 1	json	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalConfig.kt	autoRefresh
+1	json	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalConfig.kt	avatarId
 2	json	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalConfig.kt	catchupPreferHls
 1	json	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalConfig.kt	deviceId
 1	json	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalConfig.kt	deviceId2
@@ -395,7 +399,8 @@
 1	uri	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalConfig.kt	http://
 1	json	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalConfig.kt	httpReferer
 1	uri	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalConfig.kt	https://
-1	json	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalConfig.kt	id
+2	json	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalConfig.kt	id
+1	json	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalConfig.kt	isKids
 2	json	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalConfig.kt	live
 1	json	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalConfig.kt	login
 1	json	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalConfig.kt	m3u
@@ -403,11 +408,14 @@
 1	json	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalConfig.kt	m3u_url
 1	json	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalConfig.kt	mac
 2	json	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalConfig.kt	movies
-1	json	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalConfig.kt	name
+2	json	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalConfig.kt	name
 2	json	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalConfig.kt	password
 1	json	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalConfig.kt	playlists
 1	json	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalConfig.kt	portalUrl
 1	json	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalConfig.kt	preferHls
+2	json	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalConfig.kt	profileId
+1	json	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalConfig.kt	profileName
+1	json	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalConfig.kt	profiles
 1	json	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalConfig.kt	serialNumber
 2	json	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalConfig.kt	series
 1	json	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalConfig.kt	server
@@ -429,17 +437,28 @@
 1	preference-key	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalStore.kt	private_portal
 1	preference-key	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalStore.kt	synced_ids
 1	protocol	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalSync.kt	Accept
-1	protocol	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalSync.kt	Authorization
-1	protocol	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalSync.kt	Bearer ${token.trim()}
+2	protocol	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalSync.kt	Authorization
+2	protocol	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalSync.kt	Bearer ${token.trim()}
+1	log	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalSync.kt	Content-Type
+1	log	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalSync.kt	DELETE FROM `profile_source` WHERE `profileId` = $pid
+1	log	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalSync.kt	DELETE FROM `profiles` WHERE `id` = $pid
 1	log	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalSync.kt	Failed importing private portal item id=${item.id} name=${item.name}
+1	log	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalSync.kt	Failed merging phantom profiles: ${it.message}
 1	protocol	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalSync.kt	HTTP ${resp.code}
+1	log	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalSync.kt	INSERT OR IGNORE INTO `profile_source` (`profileId`, `sourceId`)
 1	log	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalSync.kt	Invalid URL
+1	log	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalSync.kt	Merged ${phantoms.size} unnamed profile(s) into profileId=${mergeTarget.id} (${mergeTarget.name})
+1	log	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalSync.kt	No existing profile available for private portal item id=${item.id}
 1	log	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalSync.kt	Private portal sync failed: $msg
 1	log	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalSync.kt	PrivatePortalSync
-1	protocol	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalSync.kt	X-Portal-Key
-1	protocol	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalSync.kt	application/json
+1	log	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalSync.kt	Profile push skipped: ${it.message}
+1	log	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalSync.kt	SELECT $targetProfileId, `sourceId` FROM `profile_source` WHERE `profileId` = $pid
+2	protocol	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalSync.kt	X-Portal-Key
+2	protocol	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalSync.kt	application/json
+1	log	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalSync.kt	application/json; charset=utf-8
 1	log	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalSync.kt	err:$msg
 1	log	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalSync.kt	ok:$added:$skipped
+1	log	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalSync.kt	pushProfiles HTTP ${resp.code}
 1	technical	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalUi.kt	:
 2	technical	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalUi.kt	err:
 1	technical	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalUi.kt	ok:

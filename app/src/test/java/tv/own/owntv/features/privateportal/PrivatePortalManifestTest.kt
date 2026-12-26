@@ -89,4 +89,30 @@ class PrivatePortalManifestTest {
         assertFalse(PrivatePortalManifestParser.isValidManifestUrl("ftp://example.com/manifest.json"))
         assertFalse(PrivatePortalManifestParser.isValidManifestUrl(""))
     }
+
+    @Test
+    fun resolvesTargetProfileByIdThenNameThenActiveThenFirst() {
+        val profiles = listOf(
+            tv.own.owntv.core.database.entity.ProfileEntity(id = 1L, name = "ali", avatarColor = 0, avatarId = 0),
+            tv.own.owntv.core.database.entity.ProfileEntity(id = 2L, name = "Kids", avatarColor = 0, avatarId = 1, isKids = true),
+        )
+        val byId = PrivatePortalPlaylist.M3u(id = "1", name = "A", url = "http://x/1.m3u", profileId = 2L)
+        val byName = PrivatePortalPlaylist.M3u(id = "2", name = "B", url = "http://x/2.m3u", profileName = "kids")
+        val fallbackActive = PrivatePortalPlaylist.M3u(id = "3", name = "C", url = "http://x/3.m3u")
+        val missingId = PrivatePortalPlaylist.M3u(id = "4", name = "D", url = "http://x/4.m3u", profileId = 99L)
+
+        assertEquals(2L, PrivatePortalManifestParser.resolveTargetProfileId(byId, profiles, 1L))
+        assertEquals(2L, PrivatePortalManifestParser.resolveTargetProfileId(byName, profiles, 1L))
+        assertEquals(1L, PrivatePortalManifestParser.resolveTargetProfileId(fallbackActive, profiles, 1L))
+        assertEquals(2L, PrivatePortalManifestParser.resolveTargetProfileId(missingId, profiles, 2L))
+        assertEquals(null, PrivatePortalManifestParser.resolveTargetProfileId(fallbackActive, emptyList(), 1L))
+    }
+
+    @Test
+    fun derivesProfilesEndpointFromManifestUrl() {
+        assertEquals(
+            "https://owntv-private-portal.owntv-c65cb4be.workers.dev/api/profiles",
+            PrivatePortalManifestParser.profilesEndpoint("https://owntv-private-portal.owntv-c65cb4be.workers.dev/api/manifest"),
+        )
+    }
 }

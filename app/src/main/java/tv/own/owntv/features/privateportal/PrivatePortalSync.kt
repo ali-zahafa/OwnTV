@@ -6,12 +6,21 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import androidx.room.execSQL
+import androidx.room.useWriterConnection
+import tv.own.owntv.core.database.OwnTVDatabase
+import tv.own.owntv.core.database.dao.ProfileDao
+import tv.own.owntv.core.database.entity.ProfileEntity
+import tv.own.owntv.core.settings.SettingsRepository
 import tv.own.owntv.core.setup.SourceImporter
 
 sealed interface PrivatePortalSyncResult {
@@ -22,21 +31,30 @@ sealed interface PrivatePortalSyncResult {
 }
 
 /**
- * Pulls the user's private playlist hub JSON manifest and automatically imports any new
- * Xtream, M3U URL, M3U file URL, or Stalker playlist via [SourceImporter].
+ * Two-way sync between OwnTV and the user's private Cloudflare playlist hub:
+ * 1) Automatically merges any unnamed phantom profiles created by earlier syncs into the real
+ *    active/named profile so their playlists live inside that profile instead of a separate one.
+ * 2) Pushes the app's existing profiles to `/api/profiles` so the web page lists every profile.
+ * 3) Pulls `/api/manifest` and imports each new playlist directly into its targeted existing
+ *    profile (via [SourceImporter.useProfile]) — never creating a phantom new profile.
  */
 class PrivatePortalSync(
     private val store: PrivatePortalStore,
     private val importer: SourceImporter,
     private val okHttpClient: OkHttpClient,
     private val appScope: CoroutineScope,
+    private val profileDao: ProfileDao,
+    private val settings: SettingsRepository,
+    private val db: OwnTVDatabase,
 ) {
     private val mutex = Mutex()
+    @Volatile private var observingProfiles = false
 
     private val _result = MutableStateFlow<PrivatePortalSyncResult>(PrivatePortalSyncResult.Idle)
     val result: StateFlow<PrivatePortalSyncResult> = _result.asStateFlow()
 
     fun syncIfAutoEnabled() {
+        ensureProfileObserver()
         appScope.launch {
             val state = store.state.first { it.loaded }
             if (!state.autoSync || !state.configured) return@launch
@@ -45,7 +63,26 @@ class PrivatePortalSync(
     }
 
     fun syncAsync() {
+        ensureProfileObserver()
         appScope.launch { syncNow() }
+    }
+
+    private fun ensureProfileObserver() {
+        if (observingProfiles) return
+        observingProfiles = true
+        appScope.launch {
+            profileDao.observeAll()
+                .distinctUntilChanged { a, b ->
+                    a.map { Triple(it.id, it.name, it.isKids) } == b.map { Triple(it.id, it.name, it.isKids) }
+                }
+                .collect { all ->
+                    val realProfiles = all.filter { it.id > 0L && it.name.isNotBlank() }
+                    val st = store.state.first { it.loaded }
+                    if (st.configured && realProfiles.isNotEmpty()) {
+                        runCatching { pushProfiles(st.manifestUrl, st.accessToken, realProfiles) }
+                    }
+                }
+        }
     }
 
     suspend fun syncNow(): PrivatePortalSyncResult {
@@ -56,6 +93,22 @@ class PrivatePortalSync(
                 return PrivatePortalSyncResult.Error("Invalid URL").also { _result.value = it }
             }
             _result.value = PrivatePortalSyncResult.Syncing
+            val allProfiles = profileDao.getAllOnce()
+            val realProfiles = allProfiles.filter { it.id > 0L && it.name.isNotBlank() }
+            val currentActiveId = settings.activeProfileId.first().takeIf { it >= 0L }
+            val mergeTarget = realProfiles.firstOrNull { it.id == currentActiveId } ?: realProfiles.firstOrNull()
+            val phantoms = allProfiles.filter { it.id > 0L && it.name.isBlank() }
+            if (mergeTarget != null && phantoms.isNotEmpty()) {
+                runCatching { mergePhantomProfilesInto(mergeTarget.id, phantoms) }
+                    .onSuccess { Log.i(TAG, "Merged ${phantoms.size} unnamed profile(s) into profileId=${mergeTarget.id} (${mergeTarget.name})") }
+                    .onFailure { Log.w(TAG, "Failed merging phantom profiles: ${it.message}") }
+            }
+            val profiles = profileDao.getAllOnce().filter { it.id > 0L && it.name.isNotBlank() }
+            if (profiles.isNotEmpty()) {
+                runCatching { pushProfiles(st.manifestUrl, st.accessToken, profiles) }
+                    .onFailure { Log.w(TAG, "Profile push skipped: ${it.message}") }
+            }
+            val activeProfileId = settings.activeProfileId.first().takeIf { it >= 0L }
             val body = fetchManifest(st.manifestUrl, st.accessToken)
             val manifest = PrivatePortalManifestParser.parse(body)
             val existingIds = st.syncedIds.toMutableSet()
@@ -66,7 +119,16 @@ class PrivatePortalSync(
                     skipped++
                     continue
                 }
-                val ok = importOne(item)
+                val targetProfileId = PrivatePortalManifestParser.resolveTargetProfileId(
+                    item = item,
+                    profiles = profiles,
+                    activeProfileId = activeProfileId,
+                )
+                if (targetProfileId == null) {
+                    Log.w(TAG, "No existing profile available for private portal item id=${item.id}")
+                    continue
+                }
+                val ok = importOne(item, targetProfileId)
                 if (ok) {
                     store.markSynced(item.id)
                     existingIds.add(item.id)
@@ -88,6 +150,47 @@ class PrivatePortalSync(
         }
     }
 
+    private suspend fun mergePhantomProfilesInto(targetProfileId: Long, phantoms: List<ProfileEntity>) {
+        if (phantoms.isEmpty()) return
+        val phantomIds = phantoms.map { it.id }.filter { it != targetProfileId }
+        if (phantomIds.isEmpty()) return
+        db.useWriterConnection { conn ->
+            for (pid in phantomIds) {
+                conn.execSQL(
+                    "INSERT OR IGNORE INTO `profile_source` (`profileId`, `sourceId`) " +
+                        "SELECT $targetProfileId, `sourceId` FROM `profile_source` WHERE `profileId` = $pid",
+                )
+                conn.execSQL("DELETE FROM `profile_source` WHERE `profileId` = $pid")
+                conn.execSQL("DELETE FROM `profiles` WHERE `id` = $pid")
+            }
+        }
+        if (settings.activeProfileId.first() in phantomIds) {
+            settings.setActiveProfile(targetProfileId)
+        }
+    }
+
+    private suspend fun pushProfiles(
+        manifestUrl: String,
+        token: String,
+        profiles: List<ProfileEntity>,
+    ) = withContext(Dispatchers.IO) {
+        val url = PrivatePortalManifestParser.profilesEndpoint(manifestUrl)
+        val payload = PrivatePortalManifestParser.encodeProfilesPayload(profiles)
+        val reqBuilder = Request.Builder()
+            .url(url)
+            .header("Content-Type", "application/json")
+            .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+        if (token.isNotBlank()) {
+            reqBuilder.header("Authorization", "Bearer ${token.trim()}")
+            reqBuilder.header("X-Portal-Key", token.trim())
+        }
+        okHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                Log.w(TAG, "pushProfiles HTTP ${resp.code}")
+            }
+        }
+    }
+
     private suspend fun fetchManifest(url: String, token: String): String = withContext(Dispatchers.IO) {
         val reqBuilder = Request.Builder()
             .url(url.trim())
@@ -102,8 +205,11 @@ class PrivatePortalSync(
         }
     }
 
-    private suspend fun importOne(item: PrivatePortalPlaylist): Boolean {
+    private suspend fun importOne(item: PrivatePortalPlaylist, targetProfileId: Long): Boolean {
         runCatching {
+            // Attach straight to the targeted existing profile so SourceImporter never creates a phantom one.
+            importer.reset()
+            importer.useProfile(targetProfileId)
             when (item) {
                 is PrivatePortalPlaylist.Xtream -> importer.xtream(
                     name = item.name,

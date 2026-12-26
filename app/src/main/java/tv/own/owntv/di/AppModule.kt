@@ -256,5 +256,5 @@ val appModule = module {
         ).also { tv.own.owntv.features.adultfilter.AdultFilterHolder.install(it) }
     }
     single { tv.own.owntv.features.privateportal.PrivatePortalStore(androidContext(), get()) }
-    single { tv.own.owntv.features.privateportal.PrivatePortalSync(get(), get(), get(), get()) }
+    single { tv.own.owntv.features.privateportal.PrivatePortalSync(get(), get(), get(), get(), get(), get(), get()) }
 }

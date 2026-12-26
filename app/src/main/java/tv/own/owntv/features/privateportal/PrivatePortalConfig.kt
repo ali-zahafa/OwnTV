@@ -2,28 +2,21 @@ package tv.own.owntv.features.privateportal
 
 import org.json.JSONArray
 import org.json.JSONObject
+import tv.own.owntv.core.database.entity.ProfileEntity
 import tv.own.owntv.core.settings.PlaylistRefresh
 import tv.own.owntv.core.sync.SyncScopeChoice
 
 /**
  * Pure Kotlin model + parser for a user's private playlist hub JSON manifest.
  *
- * Schema:
- * ```json
- * {
- *   "version": 1,
- *   "playlists": [
- *     { "id": "p1", "type": "xtream", "name": "My Xtream", "server": "http://...", "username": "u", "password": "p" },
- *     { "id": "p2", "type": "m3u", "name": "My M3U URL", "url": "https://..." },
- *     { "id": "p3", "type": "m3u_file", "name": "Uploaded M3U", "url": "https://portal/api/files/p3.m3u?token=..." },
- *     { "id": "p4", "type": "stalker", "name": "My Stalker", "portalUrl": "http://.../c/", "mac": "00:1A:79:..." }
- *   ]
- * }
- * ```
+ * Supports optional `profileId` / `profileName` targeting so every playlist added on the web
+ * portal is imported straight into the chosen existing profile (never creating a phantom profile).
  */
 sealed interface PrivatePortalPlaylist {
     val id: String
     val name: String
+    val profileId: Long?
+    val profileName: String
     val userAgent: String
     val httpReferer: String
     val autoRefresh: PlaylistRefresh
@@ -34,6 +27,8 @@ sealed interface PrivatePortalPlaylist {
         val server: String,
         val username: String,
         val password: String,
+        override val profileId: Long? = null,
+        override val profileName: String = "",
         override val userAgent: String = "",
         override val httpReferer: String = "",
         val epgUrl: String = "",
@@ -49,6 +44,8 @@ sealed interface PrivatePortalPlaylist {
         override val id: String,
         override val name: String,
         val url: String,
+        override val profileId: Long? = null,
+        override val profileName: String = "",
         override val userAgent: String = "",
         override val httpReferer: String = "",
         val epgUrl: String = "",
@@ -61,6 +58,8 @@ sealed interface PrivatePortalPlaylist {
         override val name: String,
         val portalUrl: String,
         val mac: String,
+        override val profileId: Long? = null,
+        override val profileName: String = "",
         val serialNumber: String = "",
         val deviceId: String = "",
         val deviceId2: String = "",
@@ -101,6 +100,8 @@ object PrivatePortalManifestParser {
         val type = o.optString("type").trim().lowercase()
         val rawId = o.optString("id").trim().ifEmpty { "${type}_$index" }
         val name = o.optString("name").trim().ifEmpty { "Playlist ${index + 1}" }
+        val profileId = if (o.isNull("profileId")) null else o.optLong("profileId", -1L).takeIf { it > 0L }
+        val profileName = o.optString("profileName").trim()
         val userAgent = o.optString("userAgent").trim()
         val httpReferer = o.optString("httpReferer").trim()
         val autoRefresh = parseRefresh(o.optString("autoRefresh"))
@@ -117,6 +118,8 @@ object PrivatePortalManifestParser {
                     server = server,
                     username = username,
                     password = password,
+                    profileId = profileId,
+                    profileName = profileName,
                     userAgent = userAgent,
                     httpReferer = httpReferer,
                     epgUrl = o.optString("epgUrl").trim(),
@@ -135,6 +138,8 @@ object PrivatePortalManifestParser {
                     id = rawId,
                     name = name,
                     url = url,
+                    profileId = profileId,
+                    profileName = profileName,
                     userAgent = userAgent,
                     httpReferer = httpReferer,
                     epgUrl = o.optString("epgUrl").trim(),
@@ -151,6 +156,8 @@ object PrivatePortalManifestParser {
                     name = name,
                     portalUrl = portalUrl,
                     mac = mac,
+                    profileId = profileId,
+                    profileName = profileName,
                     serialNumber = o.optString("serialNumber").trim(),
                     deviceId = o.optString("deviceId").trim(),
                     deviceId2 = o.optString("deviceId2").trim(),
@@ -167,6 +174,60 @@ object PrivatePortalManifestParser {
             }
             else -> null
         }
+    }
+
+    /**
+     * Resolves which existing app profile should receive [item]:
+     * 1) Exact matching `profileId`
+     * 2) Case-insensitive matching `profileName`
+     * 3) Active profile ID
+     * 4) First existing profile
+     * Returns null when no profile exists in the app yet (never creates a phantom profile).
+     */
+    fun resolveTargetProfileId(
+        item: PrivatePortalPlaylist,
+        profiles: List<ProfileEntity>,
+        activeProfileId: Long?,
+    ): Long? {
+        if (profiles.isEmpty()) return null
+        item.profileId?.let { targetId ->
+            if (profiles.any { it.id == targetId }) return targetId
+        }
+        if (item.profileName.isNotBlank()) {
+            val named = profiles.firstOrNull { it.name.equals(item.profileName, ignoreCase = true) }
+            if (named != null) return named.id
+        }
+        if (activeProfileId != null && profiles.any { it.id == activeProfileId }) {
+            return activeProfileId
+        }
+        return profiles.first().id
+    }
+
+    /** Derives the `/api/profiles` endpoint URL from the configured `/api/manifest` URL. */
+    fun profilesEndpoint(manifestUrl: String): String {
+        val trimmed = manifestUrl.trim().substringBefore('?')
+        return if (trimmed.endsWith("/api/manifest")) {
+            trimmed.removeSuffix("/api/manifest") + "/api/profiles"
+        } else {
+            val base = trimmed.trimEnd('/').substringBeforeLast('/', trimmed.trimEnd('/'))
+            "$base/api/profiles"
+        }
+    }
+
+    /** Serializes the app's existing profiles for pushing to the private portal. */
+    fun encodeProfilesPayload(profiles: List<ProfileEntity>): String {
+        val arr = JSONArray()
+        for (p in profiles) {
+            if (p.id <= 0L || p.name.isBlank()) continue
+            arr.put(
+                JSONObject()
+                    .put("id", p.id)
+                    .put("name", p.name)
+                    .put("isKids", p.isKids)
+                    .put("avatarId", p.avatarId),
+            )
+        }
+        return JSONObject().put("profiles", arr).toString()
     }
 
     private fun parseRefresh(value: String): PlaylistRefresh =
