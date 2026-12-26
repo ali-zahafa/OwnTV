@@ -1,0 +1,61 @@
+name: Build Private APK
+
+on:
+  push:
+    branches: [ feat/adult-filter-private-portal ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout OwnTV fork
+        uses: actions/checkout@v4
+        with:
+          path: OwnTV
+
+      - name: Checkout matching OwnTV_Core
+        uses: actions/checkout@v4
+        with:
+          repository: ahXN00/OwnTV_Core
+          ref: 0e5002ff86f8952a1a2f2a43dd7179f0af19fd77
+          path: OwnTV_Core
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Build ARM APK (arm64-v8a + armeabi-v7a)
+        working-directory: OwnTV
+        run: |
+          chmod +x ./gradlew
+          ./gradlew -Powntv.corePath=../OwnTV_Core :app:assembleStandardDebug --no-daemon
+
+      - name: Copy APK
+        run: |
+          mkdir -p dist
+          cp OwnTV/app/build/outputs/apk/standard/debug/*.apk dist/OwnTV-Private-Filter-arm.apk
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: OwnTV-Private-Filter-arm
+          path: dist/OwnTV-Private-Filter-arm.apk
+          retention-days: 90
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="private-build-${GITHUB_RUN_NUMBER}"
+          gh release create "$TAG" dist/OwnTV-Private-Filter-arm.apk \
+            --repo "${{ github.repository }}" \
+            --target "${{ github.sha }}" \
+            --prerelease \
+            --title "OwnTV Private APK #${GITHUB_RUN_NUMBER} (Adult Filter + Private Hub)" \
+            --notes "Built from branch feat/adult-filter-private-portal with PIN-locked Adult Content Filter, Private Playlist Hub, External Player Sync, and Daily Now Trending Refresh."
