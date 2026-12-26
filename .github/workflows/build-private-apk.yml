@@ -3,6 +3,9 @@ name: Build Private APK
 on:
   push:
     branches: [ feat/adult-filter-private-portal ]
+    paths-ignore:
+      - '.github/workflows/deploy-private-portal.yml'
+      - 'tools/private-portal/README.md'
   workflow_dispatch:
 
 permissions:
