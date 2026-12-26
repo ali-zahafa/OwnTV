@@ -1,0 +1,14 @@
+name = "owntv-private-portal"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+
+# Create a KV namespace in Cloudflare dashboard (or via `npx wrangler kv namespace create PORTAL_KV`)
+# and paste its id below:
+[[kv_namespaces]]
+binding = "PORTAL_KV"
+id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
+
+# Then set your private password/token secret:
+#   npx wrangler secret put PORTAL_PASSWORD
+# And deploy:
+#   npx wrangler deploy

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="private_portal_title">صفحتي الخاصة للقوائم</string>
+    <string name="private_portal_description">استيراد قوائم Xtream ورابط/ملف M3U وStalker تلقائياً من صفحتك الخاصة بدون باركود أو فتح المتصفح من التلفزيون.</string>
+    <string name="private_portal_search_keywords">خاصة صفحة قوائم playlist m3u xtream stalker اكستريم ستالكر مزامنة رابط</string>
+
+    <string name="private_portal_dialog_body">أدخل رابط صفحتك الخاصة والرمز السري (اختياري) مرة واحدة فقط. التطبيق هيسحب أي قائمة جديدة تضيفها تلقائياً.</string>
+    <string name="private_portal_url_label">رابط الـ Manifest الخاص</string>
+    <string name="private_portal_url_placeholder">https://your-portal.workers.dev/api/manifest</string>
+    <string name="private_portal_token_label">رمز الوصول السري (اختياري)</string>
+    <string name="private_portal_token_placeholder">Token سري</string>
+    <string name="private_portal_auto_sync">مزامنة تلقائية عند التشغيل</string>
+    <string name="private_portal_auto_sync_desc">يتحقق من صفحتك الخاصة تلقائياً كل ما التطبيق يفتح.</string>
+
+    <string name="private_portal_sync_now">مزامنة الآن</string>
+    <string name="private_portal_save">حفظ</string>
+    <string name="private_portal_reset_synced">تصفير سجل المزامنة</string>
+    <string name="private_portal_syncing">جاري المزامنة من صفحتك الخاصة…</string>
+    <string name="private_portal_status_idle">لم تتم المزامنة بعد</string>
+    <string name="private_portal_status_ok">تمت إضافة %1$d قائمة جديدة (%2$d موجودة مسبقاً)</string>
+    <string name="private_portal_status_error">فشلت المزامنة: %1$s</string>
+    <string name="private_portal_status_no_url">أدخل رابط الصفحة الخاصة أولاً</string>
+    <string name="private_portal_status_invalid_url">الرابط لازم يبدأ بـ https:// أو http://</string>
+    <string name="private_portal_status_reset">تم تصفير السجل — المزامنة القادمة هتفحص كل القوائم</string>
+</resources>

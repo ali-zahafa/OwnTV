@@ -614,7 +614,10 @@ class EpgViewModel(
     fun playCatchupExternal(channel: ChannelEntity, programme: EpgProgrammeEntity) {
         viewModelScope.launch {
             val profileId = settings.activeProfileId.first()
-            if (!tv.own.owntv.core.content.AdultCategoryClassifier.allows(profileId, channel.categoryId, profileDao, categoryDao) || customize.sealsCategory(profileId, channel.categoryId)) return@launch
+            if (!tv.own.owntv.core.content.AdultCategoryClassifier.allows(profileId, channel.categoryId, profileDao, categoryDao) ||
+                !tv.own.owntv.features.adultfilter.AdultFilterHolder.isChannelAllowed(channel, categoryDao) ||
+                customize.sealsCategory(profileId, channel.categoryId)
+            ) return@launch
             val url = withContext(kotlinx.coroutines.Dispatchers.IO) { catchupUrlFor(channel, programme) }
             if (url == null) {
                 _matchSummary.value = EpgMatchSummary.CatchupUnavailable
@@ -1009,16 +1012,26 @@ class EpgViewModel(
         val sortGuideMode = settings.sortGuide.first()
         // Hidden categories keep their channels out of the guide too (parity with Live TV), and a
         // filter pointing at a now-hidden category falls back to "All" instead of an empty grid.
-    val isKidsProfile = profileDao.getById(pid)?.isKids == true
-    val hiddenCatIds = if (cust.hiddenCategories.isEmpty() && !isKidsProfile) {
-        emptySet()
-    } else {
-        tv.own.owntv.core.content.AdultCategoryClassifier.hiddenCategoryIds(
-            categoryDao.observe(ids, MediaType.LIVE).first(),
-            cust.hiddenCategories,
-            isKidsProfile,
-        )
-    }
+        val isKidsProfile = profileDao.getById(pid)?.isKids == true
+        val adultPolicy = tv.own.owntv.features.adultfilter.AdultFilterHolder.current
+        val liveCategories = if (cust.hiddenCategories.isEmpty() && !isKidsProfile && !adultPolicy.enabled) {
+            emptyList()
+        } else {
+            categoryDao.observe(ids, MediaType.LIVE).first()
+        }
+        val catNamesById = if (adultPolicy.enabled) liveCategories.associate { it.id to it.name } else emptyMap()
+        val hiddenCatIds = if (cust.hiddenCategories.isEmpty() && !isKidsProfile && !adultPolicy.enabled) {
+            emptySet()
+        } else {
+            adultPolicy.addHiddenCategoryIds(
+                liveCategories,
+                tv.own.owntv.core.content.AdultCategoryClassifier.hiddenCategoryIds(
+                    liveCategories,
+                    cust.hiddenCategories,
+                    isKidsProfile,
+                ),
+            )
+        }
         val filter = _categoryFilter.value
         // A provider folder keeps out the channels the user moved from it into a custom category.
         val folderKey = (filter as? tv.own.owntv.core.live.LiveKey.Folder)
@@ -1050,6 +1063,7 @@ class EpgViewModel(
                 .filter {
                     memberIds != null || it.categoryId == null || it.categoryId !in hiddenCatIds
                 }
+                .filterNot { adultPolicy.isAdultChannel(it.name, catNamesById[it.categoryId], it.streamUrl) }
                 .map { ch -> cust.itemNames[CustomizeKeys.channel(ch)]?.let { ch.copy(name = it) } ?: ch }
             val matched = applyEpgMatches(auto, cust, playlistIds, q)
             // The Order menu: Provider (also the old stored LIVE_TV value), A–Z,

@@ -9,6 +9,7 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -98,6 +99,12 @@ open class MainActivity : ComponentActivity() {
     private val engines: tv.own.owntv.player.PlaybackEngines by inject()
     private val visibility: tv.own.owntv.core.player.PlaybackVisibilityWatch by inject()
     private val handOff: tv.own.owntv.features.pip.AppHandOff by inject()
+    private val externalPlayerCoordinator: tv.own.owntv.features.externalplayer.ExternalPlayerCoordinator by inject()
+
+    private val externalPlayerLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            externalPlayerCoordinator.onActivityResult(result.resultCode, result.data)
+        }
     // Activity-scoped: the same instance Compose retrieves via koinViewModel() inside setContent.
     private val shellViewModel: ShellViewModel by viewModel()
     // The sole locale authority (SharedPreferences-backed; see docs/internationalization.md 0b).
@@ -147,6 +154,7 @@ open class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        externalPlayerCoordinator.detachHost(externalPlayerLauncher)
         visibility.removeListener(onVisibility)
         super.onDestroy()
     }
@@ -154,6 +162,7 @@ open class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         handOff.onActivityResumed()
+        externalPlayerCoordinator.onHostResumed()
     }
 
     /** Every screen this activity opens (a trailer in YouTube, a system settings page) is a hand-off. */
@@ -168,6 +177,9 @@ open class MainActivity : ComponentActivity() {
         // Staleness-based auto refresh on resume (interval modes only — STARTUP is cold-start only). The
         // ViewModel throttles this internally so a quick toggle doesn't re-run the check.
         shellViewModel.checkAutoRefresh(includeStartup = false)
+        // Now trending: forced refresh when the last one is over a day old. Ignored until the delayed
+        // startup check below has run, so a cold launch does not skip that delay.
+        shellViewModel.refreshTrendingIfStale()
     }
 
     /**
@@ -203,6 +215,7 @@ open class MainActivity : ComponentActivity() {
         // postSplashScreenTheme (Theme.OwnTV), so the activity ends up in the same theme as before.
         val splash = installSplashScreen()
         super.onCreate(savedInstanceState)
+        externalPlayerCoordinator.attachHost(externalPlayerLauncher)
         tv.own.owntv.features.pip.PictureInPictureWindow.attach(this, get())
         // The window only pauses the activity, so onStop's relock never runs while it is open: going into
         // it is leaving the app, and a channel from a category the PIN opened stops there too.
@@ -368,7 +381,12 @@ open class MainActivity : ComponentActivity() {
 
             // "Refresh on startup" — re-sync sources once the active profile is known.
             LaunchedEffect(activeProfileId) {
-                if ((activeProfileId ?: -1L) >= 0L) viewModel.checkAutoRefresh(includeStartup = true)
+                if ((activeProfileId ?: -1L) >= 0L) {
+                    viewModel.checkAutoRefresh(includeStartup = true)
+                    // Once per launch, after a short delay so it never competes with the first screen.
+                    viewModel.refreshTrendingIfStale(startup = true)
+                    org.koin.core.context.GlobalContext.get().get<tv.own.owntv.features.privateportal.PrivatePortalSync>().syncIfAutoEnabled()
+                }
             }
 
             OwnTVTheme(

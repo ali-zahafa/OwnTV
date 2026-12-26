@@ -143,16 +143,24 @@ class CustomizeViewModel(
                     customize.observe(c.profileId, type),
                     sourceDao.observeForProfile(c.profileId),
                     profileDao.observeById(c.profileId),
-                ) { cats, cust, sources, profile ->
+                    tv.own.owntv.features.adultfilter.AdultFilterHolder.policy,
+                ) { cats, cust, sources, profile, adultPolicy ->
                     val providerNames = sources.associate { it.id to it.name }.takeIf { sourceIds.size > 1 }
                     // Provider folders + the user's custom combined categories in ONE list, so
                     // hide/rename/reorder apply uniformly (their keys share the CustomizeKeys
                     // namespace). Custom rows carry categoryId = null and no provider name.
-                    val visibleCustomCategories = if (profile?.isKids == true) {
-                        cust.customCategories.filterNot { tv.own.owntv.core.content.AdultCategoryClassifier.isAdult(it.name) }
+                    val hideAdult = profile?.isKids == true || adultPolicy.enabled
+                    val visibleCustomCategories = if (hideAdult) {
+                        cust.customCategories.filterNot {
+                            (profile?.isKids == true && tv.own.owntv.core.content.AdultCategoryClassifier.isAdult(it.name)) ||
+                                adultPolicy.isAdultCategory(it.name)
+                        }
                     } else cust.customCategories
-                    val visibleProviderCategories = if (profile?.isKids == true) {
-                        cats.filterNot { tv.own.owntv.core.content.AdultCategoryClassifier.isAdult(it.name) }
+                    val visibleProviderCategories = if (hideAdult) {
+                        cats.filterNot {
+                            (profile?.isKids == true && tv.own.owntv.core.content.AdultCategoryClassifier.isAdult(it.name)) ||
+                                adultPolicy.isAdultCategory(it.name)
+                        }
                     } else cats
                     val entries = visibleCustomCategories.map { cc ->
                         CustomizeCatRow(

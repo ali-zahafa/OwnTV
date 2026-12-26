@@ -65,15 +65,15 @@ class SearchViewModel(
 
     private val _query = MutableStateFlow("")
     val query: StateFlow<String> = _query.asStateFlow()
-    val results: StateFlow<SearchResults> = _query
-        .map { it.trim() }
-        .debounce(300)
-        .distinctUntilChanged()
-        .flatMapLatest { q ->
+    val results: StateFlow<SearchResults> = combine(
+        _query.map { it.trim() }.debounce(300).distinctUntilChanged(),
+        tv.own.owntv.features.adultfilter.AdultFilterHolder.policy,
+    ) { q, policy -> q to policy }
+        .flatMapLatest { (q, policy) ->
             if (q.length < 2) {
                 flowOf(SearchResults())
             } else {
-                flowOf(search(q))
+                flowOf(filterAdultResults(search(q), policy))
             }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SearchResults())
@@ -105,16 +105,49 @@ class SearchViewModel(
     }
 
     /** Curated results for the active empty-state intent (bounded; reuses favourites/history queries). */
-    val curatedResults: StateFlow<SearchResults> = combine(_intent, ctx) { i, c -> i to c }
-        .flatMapLatest { (i, c) ->
+    val curatedResults: StateFlow<SearchResults> = combine(
+        _intent,
+        ctx,
+        tv.own.owntv.features.adultfilter.AdultFilterHolder.policy,
+    ) { i, c, policy -> Triple(i, c, policy) }
+        .flatMapLatest { (i, c, policy) ->
             if (i == null) flowOf(SearchResults())
-            else flowOf(searchReader.curated(c.profileId, c, i))
+            else flowOf(filterAdultResults(searchReader.curated(c.profileId, c, i), policy))
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SearchResults())
 
     private suspend fun search(q: String): SearchResults {
         val pid = currentProfileId() ?: return SearchResults()
         return searchReader.search(pid, ctx.value, q)
+    }
+
+    private suspend fun filterAdultResults(
+        raw: SearchResults,
+        policy: tv.own.owntv.features.adultfilter.AdultFilterPolicy,
+    ): SearchResults {
+        if (!policy.enabled || raw.isEmpty) return raw
+        val catIds = buildSet {
+            raw.channels.forEach { it.channel.categoryId?.let(this::add) }
+            raw.movies.forEach { it.categoryId?.let(this::add) }
+            raw.series.forEach { it.categoryId?.let(this::add) }
+            raw.programmes.forEach { it.channel.categoryId?.let(this::add) }
+        }
+        val catNames = catIds.mapNotNull { id -> categoryDao.getById(id)?.let { id to it.name } }.toMap()
+        return SearchResults(
+            channels = raw.channels.filterNot { res ->
+                policy.isAdultChannel(res.channel.name, catNames[res.channel.categoryId], res.channel.streamUrl)
+            },
+            movies = raw.movies.filterNot { m ->
+                policy.isAdultVod(m.name, catNames[m.categoryId], m.plot)
+            },
+            series = raw.series.filterNot { s ->
+                policy.isAdultVod(s.name, catNames[s.categoryId], s.plot)
+            },
+            programmes = raw.programmes.filterNot { p ->
+                policy.isAdultChannel(p.channel.name, catNames[p.channel.categoryId], p.channel.streamUrl) ||
+                    policy.isAdultVod(p.programme.title, catNames[p.channel.categoryId], p.programme.description)
+            },
+        )
     }
 
     // --- Stage page ---

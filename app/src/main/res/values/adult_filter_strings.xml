@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="adult_filter_title">Adult content filter</string>
+    <string name="adult_filter_description">Globally hide adult categories, channels, and titles across every playlist and profile. Protected by a 6-digit PIN.</string>
+    <string name="adult_filter_search_keywords">adult 18+ xxx parental control filter block pin password nsfw</string>
+
+    <string name="adult_filter_pin_label">6-digit PIN</string>
+    <string name="adult_filter_pin_placeholder">Enter 6 digits</string>
+    <string name="adult_filter_pin_create_title">Create a 6-digit PIN</string>
+    <string name="adult_filter_pin_create_hint">Choose a 6-digit PIN to lock this filter. Nobody can turn it off or change its rules without it.</string>
+    <string name="adult_filter_pin_confirm_title">Confirm 6-digit PIN</string>
+    <string name="adult_filter_pin_mismatch">PINs did not match — try again</string>
+    <string name="adult_filter_pin_enter_title">Enter adult filter PIN</string>
+    <string name="adult_filter_pin_wrong">Wrong PIN — try again</string>
+    <string name="adult_filter_pin_wait">Too many attempts — wait %1$d s</string>
+    <string name="adult_filter_pin_progress">%1$d / 6 digits</string>
+
+    <string name="adult_filter_manage_on_body">Protection is ON across all playlists and profiles. Changes apply immediately everywhere.</string>
+    <string name="adult_filter_manage_off_body">Protection is currently OFF. Turn it back on to hide adult content across all playlists.</string>
+    <string name="adult_filter_turn_on">Turn on filter</string>
+    <string name="adult_filter_turn_off">Turn off filter</string>
+    <string name="adult_filter_change_pin">Change PIN</string>
+    <string name="adult_filter_remove_pin">Remove PIN</string>
+
+    <string name="adult_filter_filter_titles">Also scan channel &amp; title names</string>
+    <string name="adult_filter_filter_titles_desc">Catch adult channels and titles even when placed inside general categories.</string>
+
+    <string name="adult_filter_keywords_title">Custom blocked keywords</string>
+    <string name="adult_filter_keywords_desc">Extra words or channel names to block across all playlists.</string>
+    <string name="adult_filter_keywords_empty">No custom keywords added yet.</string>
+    <string name="adult_filter_keywords_add">Add keyword</string>
+    <string name="adult_filter_keywords_placeholder">Type word or channel name</string>
+    <string name="adult_filter_keywords_remove">Remove</string>
+    <string name="adult_filter_done">Done</string>
+
+    <plurals name="adult_filter_keywords_count">
+        <item quantity="one">%1$d custom keyword</item>
+        <item quantity="other">%1$d custom keywords</item>
+    </plurals>
+</resources>

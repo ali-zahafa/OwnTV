@@ -686,15 +686,22 @@ class SettingsViewModel(
         if (sourceIds.isEmpty()) return emptyList()
         val customizations = customizationStore.observeVisible(profileId, tv.own.owntv.core.model.MediaType.LIVE).first()
         val isKids = profileDao.getById(profileId)?.isKids == true
-        val hiddenCategoryIds = tv.own.owntv.core.content.AdultCategoryClassifier.hiddenCategoryIds(
-            categoryDao.observe(sourceIds, tv.own.owntv.core.model.MediaType.LIVE).first(),
-            customizations.hiddenCategories,
-            isKids,
+        val adultPolicy = tv.own.owntv.features.adultfilter.AdultFilterHolder.current
+        val liveCats = categoryDao.observe(sourceIds, tv.own.owntv.core.model.MediaType.LIVE).first()
+        val catNames = if (adultPolicy.enabled) liveCats.associate { it.id to it.name } else emptyMap()
+        val hiddenCategoryIds = adultPolicy.addHiddenCategoryIds(
+            liveCats,
+            tv.own.owntv.core.content.AdultCategoryClassifier.hiddenCategoryIds(
+                liveCats,
+                customizations.hiddenCategories,
+                isKids,
+            ),
         )
         return channelDao.searchList(nameKeyOf(query.trim()), sourceIds, 500)
             .asSequence()
             .filter { tv.own.owntv.core.customize.CustomizeKeys.channel(it) !in customizations.hiddenItems }
             .filter { it.categoryId == null || it.categoryId !in hiddenCategoryIds }
+            .filterNot { adultPolicy.isAdultChannel(it.name, catNames[it.categoryId], it.streamUrl) }
             .take(300)
             .toList()
     }

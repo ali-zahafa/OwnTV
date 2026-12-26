@@ -147,6 +147,7 @@ class HomeViewModel(
     private val userDataWriter: tv.own.owntv.core.backup.UserDataWriter,
     private val customize: CustomizationStore,
     private val libraryLoading: LibraryLoading,
+    private val externalPlayerCoordinator: tv.own.owntv.features.externalplayer.ExternalPlayerCoordinator,
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(HomeUiState())
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
@@ -193,6 +194,14 @@ class HomeViewModel(
         viewModelScope.launch {
             customize.sealedCategoryKeys(settings.activeProfileId).drop(1).collect { reloadRequests.emit(null) }
         }
+        viewModelScope.launch {
+            tv.own.owntv.features.adultfilter.AdultFilterHolder.policy.drop(1).collect { reloadRequests.emit(null) }
+        }
+        viewModelScope.launch {
+            externalPlayerCoordinator.progressUpdates.collect {
+                reloadRequests.emit(null)
+            }
+        }
         // A film or show gaining or losing a resume point — one watched on another device and brought
         // over by a local sync above all — changes Continue Watching while Home may be on screen. Keyed
         // on which titles have one, not on positions: playback saves a position every few seconds. A
@@ -224,7 +233,11 @@ class HomeViewModel(
         .flatMapLatest { pid ->
             if (pid < 0) flowOf(null)
             // The section's customizations ride along so a rename in Customize retitles the chip at once.
-            else combine(historyDao.observeMostRecent(pid), customize.sealedCategoryKeys(flowOf(pid))) { h, _ -> h }
+            else combine(
+                historyDao.observeMostRecent(pid),
+                customize.sealedCategoryKeys(flowOf(pid)),
+                tv.own.owntv.features.adultfilter.AdultFilterHolder.policy,
+            ) { h, _, _ -> h }
                 .flatMapLatest { h ->
                     if (h == null) return@flatMapLatest flowOf(null)
                     val section = if (h.mediaType == MediaType.EPISODE) MediaType.SERIES else h.mediaType
@@ -239,19 +252,28 @@ class HomeViewModel(
         cust: SectionCustomizations,
     ): ContinueTarget? = when (h.mediaType) {
         MediaType.MOVIE -> movieDao.getById(h.itemId)?.let { m ->
-            if (!AdultCategoryClassifier.allows(pid, m.categoryId, profileDao, categoryDao) || customize.sealsCategory(pid, m.categoryId)) return@let null
+            if (!AdultCategoryClassifier.allows(pid, m.categoryId, profileDao, categoryDao) ||
+                !tv.own.owntv.features.adultfilter.AdultFilterHolder.isMovieAllowed(m, categoryDao) ||
+                customize.sealsCategory(pid, m.categoryId)
+            ) return@let null
             val pos = progressDao.get(pid, MediaType.MOVIE, m.id)?.positionMs ?: 0L
             ContinueTarget(ContinueKind.MOVIE, cust.displayName(m), if (pos > 0) ContinueAction.RESUME else ContinueAction.PLAY, movieId = m.id, positionMs = pos)
         }
         MediaType.EPISODE -> seriesDao.getEpisodeById(h.itemId)?.let { ep ->
             seriesDao.getSeriesById(ep.seriesId)?.let { s ->
-                if (!AdultCategoryClassifier.allows(pid, s.categoryId, profileDao, categoryDao) || customize.sealsCategory(pid, s.categoryId)) return@let null
+                if (!AdultCategoryClassifier.allows(pid, s.categoryId, profileDao, categoryDao) ||
+                    !tv.own.owntv.features.adultfilter.AdultFilterHolder.isSeriesAllowed(s, categoryDao) ||
+                    customize.sealsCategory(pid, s.categoryId)
+                ) return@let null
                 val pos = progressDao.get(pid, MediaType.EPISODE, ep.id)?.positionMs ?: 0L
                 ContinueTarget(ContinueKind.EPISODE, cust.displayName(s), if (pos > 0) ContinueAction.RESUME else ContinueAction.NEXT_UP, seriesId = ep.seriesId, episodeId = ep.id, positionMs = pos)
             }
         }
         MediaType.LIVE -> channelDao.getById(h.itemId)?.let { c ->
-            if (!AdultCategoryClassifier.allows(pid, c.categoryId, profileDao, categoryDao) || customize.sealsCategory(pid, c.categoryId)) return@let null
+            if (!AdultCategoryClassifier.allows(pid, c.categoryId, profileDao, categoryDao) ||
+                !tv.own.owntv.features.adultfilter.AdultFilterHolder.isChannelAllowed(c, categoryDao) ||
+                customize.sealsCategory(pid, c.categoryId)
+            ) return@let null
             ContinueTarget(ContinueKind.LIVE, cust.displayName(c), ContinueAction.LAST_CHANNEL, channelId = c.id)
         }
         else -> null
@@ -433,26 +455,64 @@ class HomeViewModel(
      */
     private suspend fun loadHomeData(profileId: Long) {
         val previous = _uiState.value
-        val data = feed.load(profileId)
+        val raw = feed.load(profileId)
+        val adult = tv.own.owntv.features.adultfilter.AdultFilterHolder.current
+        val trendingItems = if (!adult.enabled) raw.trendingItems else raw.trendingItems.filterNot { item ->
+            when (item) {
+                is TrendingHomeItem.Movie -> adult.isAdultVod(item.movie.name, item.movie.categoryId?.let { categoryDao.getById(it)?.name }, item.movie.plot)
+                is TrendingHomeItem.Series -> adult.isAdultVod(item.series.name, item.series.categoryId?.let { categoryDao.getById(it)?.name }, item.series.plot)
+            }
+        }
+        val heroItems = if (!adult.enabled) raw.heroItems else raw.heroItems.filterNot { item ->
+            when (item) {
+                is HeroItem.MovieHero -> adult.isAdultVod(item.movie.name, item.movie.categoryId?.let { categoryDao.getById(it)?.name }, item.movie.plot)
+                is HeroItem.SeriesHero -> adult.isAdultVod(item.series.name, item.series.categoryId?.let { categoryDao.getById(it)?.name }, item.series.plot)
+                is HeroItem.LiveHero -> adult.isAdultChannel(item.channel.name, item.channel.categoryId?.let { categoryDao.getById(it)?.name }, item.channel.streamUrl)
+            }
+        }
+        val continueMovies = if (!adult.enabled) raw.continueMovies else raw.continueMovies.filter { item ->
+            val m = movieDao.getById(item.sourceItemId) ?: return@filter false
+            !adult.isAdultVod(m.name, m.categoryId?.let { categoryDao.getById(it)?.name }, m.plot)
+        }
+        val continueSeries = if (!adult.enabled) raw.continueSeries else raw.continueSeries.filter { item ->
+            val s = seriesDao.getSeriesById(item.sourceItemId) ?: return@filter false
+            !adult.isAdultVod(s.name, s.categoryId?.let { categoryDao.getById(it)?.name }, s.plot)
+        }
+        val recentLive = if (!adult.enabled) raw.recentLive else raw.recentLive.filterNot { ch ->
+            adult.isAdultChannel(ch.name, ch.categoryId?.let { categoryDao.getById(it)?.name }, ch.streamUrl)
+        }
+        val favoriteLive = if (!adult.enabled) raw.favoriteLive else raw.favoriteLive.filterNot { ch ->
+            adult.isAdultChannel(ch.name, ch.categoryId?.let { categoryDao.getById(it)?.name }, ch.streamUrl)
+        }
+        val favoriteMovies = if (!adult.enabled) raw.favoriteMovies else raw.favoriteMovies.filterNot { m ->
+            adult.isAdultVod(m.name, m.categoryId?.let { categoryDao.getById(it)?.name }, m.plot)
+        }
+        val favoriteSeries = if (!adult.enabled) raw.favoriteSeries else raw.favoriteSeries.filterNot { s ->
+            adult.isAdultVod(s.name, s.categoryId?.let { categoryDao.getById(it)?.name }, s.plot)
+        }
         _uiState.value = HomeUiState(
-            trendingItems = data.trendingItems,
-            activeTrendingIndex = previous.activeTrendingIndex
-                .coerceIn(0, (data.trendingItems.size - 1).coerceAtLeast(0)),
-            trendingPreferredLanguage = data.trendingPreferredLanguage,
-            trendingSeasonCounts = data.trendingSeasonCounts,
-            trendingExtras = previous.trendingExtras.filterKeys { key -> data.trendingItems.any { it.stableKey == key } },
-            heroItems = data.heroItems,
+            trendingItems = trendingItems,
+            // A background refresh rewrites the list: follow the title on screen, not the position.
+            activeTrendingIndex = anchoredTrendingIndex(
+                previousKey = previous.trendingItems.getOrNull(previous.activeTrendingIndex)?.stableKey,
+                previousIndex = previous.activeTrendingIndex,
+                newKeys = trendingItems.map { it.stableKey },
+            ),
+            trendingPreferredLanguage = raw.trendingPreferredLanguage,
+            trendingSeasonCounts = raw.trendingSeasonCounts,
+            trendingExtras = previous.trendingExtras.filterKeys { key -> trendingItems.any { it.stableKey == key } },
+            heroItems = heroItems,
             activeHeroIndex = 0,
-            continueMovies = data.continueMovies,
-            continueSeries = data.continueSeries,
-            heroMetadata = previous.heroMetadata.filterKeys { key -> data.heroItems.any { it.homeKey == key } },
-            recentLive = data.recentLive,
-            favoriteLive = data.favoriteLive,
-            favoriteMovies = data.favoriteMovies,
-            favoriteSeries = data.favoriteSeries,
-            config = data.config,
-            recentGuide = data.recentGuide,
-            favoriteGuide = data.favoriteGuide,
+            continueMovies = continueMovies,
+            continueSeries = continueSeries,
+            heroMetadata = previous.heroMetadata.filterKeys { key -> heroItems.any { it.homeKey == key } },
+            recentLive = recentLive,
+            favoriteLive = favoriteLive,
+            favoriteMovies = favoriteMovies,
+            favoriteSeries = favoriteSeries,
+            config = raw.config,
+            recentGuide = raw.recentGuide,
+            favoriteGuide = raw.favoriteGuide,
             isLoading = false,
         )
         tv.own.owntv.core.util.Perf.stamp("home-data")

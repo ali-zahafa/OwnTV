@@ -28,6 +28,7 @@ import tv.own.owntv.core.customize.sealsItemIn
 import tv.own.owntv.core.database.dao.DownloadDao
 import tv.own.owntv.core.database.dao.MovieDao
 import tv.own.owntv.core.database.dao.SeriesDao
+import tv.own.owntv.core.database.dao.resolveExistingProfileId
 import tv.own.owntv.core.database.entity.DownloadEntity
 import tv.own.owntv.core.download.DownloadManager
 import tv.own.owntv.core.model.MediaType
@@ -49,7 +50,7 @@ class DownloadsViewModel(
     private val settings: SettingsRepository,
     private val downloadManager: DownloadManager,
     val player: OwnTVPlayer,
-    private val externalPlayerLauncher: tv.own.owntv.core.player.ExternalPlayerLauncher,
+    private val externalPlayerCoordinator: tv.own.owntv.features.externalplayer.ExternalPlayerCoordinator,
     private val subtitleController: tv.own.owntv.core.subtitles.SubtitleController,
     private val metadata: tv.own.owntv.core.metadata.MetadataRepository,
     tracker: tv.own.owntv.core.download.DownloadActivityTracker,
@@ -86,12 +87,12 @@ class DownloadsViewModel(
                 downloadDao.observeForProfile(pid),
                 customize.observeVisible(pid, MediaType.MOVIE),
                 customize.observeVisible(pid, MediaType.SERIES),
-                profileDao.observeById(pid),
                 customize.anyLockSealed(pid),
-            ) { list, custMovie, custSeries, profile, anySealed ->
+                combine(profileDao.observeById(pid), tv.own.owntv.features.adultfilter.AdultFilterHolder.policy) { p, a -> p to a },
+            ) { list, custMovie, custSeries, anySealed, (profile, adultPolicy) ->
                 val noSeals = !anySealed && custMovie.sealedCategoryIds.isEmpty() && custSeries.sealedCategoryIds.isEmpty()
-                if (custMovie.hiddenItems.isEmpty() && custSeries.hiddenItems.isEmpty() && noSeals && profile?.isKids != true) list
-                else list.filterNot { isHidden(it, custMovie, custSeries, profile?.isKids == true, anySealed) }
+                if (custMovie.hiddenItems.isEmpty() && custSeries.hiddenItems.isEmpty() && noSeals && profile?.isKids != true && !adultPolicy.enabled) list
+                else list.filterNot { isHidden(it, custMovie, custSeries, profile?.isKids == true, anySealed, adultPolicy) }
                 }
             }
         }
@@ -103,17 +104,22 @@ class DownloadsViewModel(
         custSeries: SectionCustomizations,
         isKidsProfile: Boolean,
         anySealed: Boolean,
+        adultPolicy: tv.own.owntv.features.adultfilter.AdultFilterPolicy,
     ): Boolean = when (d.mediaType) {
         MediaType.MOVIE -> movieDao.getById(d.itemId)?.let { movie ->
+            val catName = movie.categoryId?.let { categoryDao.getById(it)?.name }
             CustomizeKeys.movie(movie) in custMovie.hiddenItems || custMovie.sealsItemIn(movie.categoryId) ||
-                (isKidsProfile && AdultCategoryClassifier.isAdult(movie.categoryId?.let { categoryDao.getById(it)?.name }))
-        } ?: (isKidsProfile || custMovie.sealsItem(ItemCategory.Unresolved, anySealed))
+                (isKidsProfile && AdultCategoryClassifier.isAdult(catName)) ||
+                adultPolicy.isAdultVod(movie.name, catName, movie.plot)
+        } ?: (isKidsProfile || adultPolicy.enabled || custMovie.sealsItem(ItemCategory.Unresolved, anySealed))
         MediaType.EPISODE -> seriesDao.getEpisodeById(d.itemId)
             ?.let { ep -> seriesDao.getSeriesById(ep.seriesId) }
             ?.let { series ->
+                val catName = series.categoryId?.let { categoryDao.getById(it)?.name }
                 CustomizeKeys.series(series) in custSeries.hiddenItems || custSeries.sealsItemIn(series.categoryId) ||
-                    (isKidsProfile && AdultCategoryClassifier.isAdult(series.categoryId?.let { categoryDao.getById(it)?.name }))
-            } ?: (isKidsProfile || custSeries.sealsItem(ItemCategory.Unresolved, anySealed))
+                    (isKidsProfile && AdultCategoryClassifier.isAdult(catName)) ||
+                    adultPolicy.isAdultVod(series.name, catName, series.plot)
+            } ?: (isKidsProfile || adultPolicy.enabled || custSeries.sealsItem(ItemCategory.Unresolved, anySealed))
         else -> false
     }
 
@@ -205,10 +211,19 @@ class DownloadsViewModel(
     fun playExternal(download: DownloadEntity) {
         val path = download.filePath ?: return
         viewModelScope.launch {
-            val pid = settings.activeProfileId.first()
+            val pid = profileDao.resolveExistingProfileId(settings.activeProfileId.first()) ?: return@launch
             if (!isDownloadAllowed(download, pid)) return@launch
             _lastPlayedId.value = download.id
-            externalPlayerLauncher.launch(path, download.title)
+            val (seriesId, durationMs) = externalDownloadMeta(download)
+            externalPlayerCoordinator.launchDownload(
+                mediaType = download.mediaType,
+                itemId = download.itemId,
+                seriesId = seriesId,
+                filePath = path,
+                title = download.title,
+                profileId = pid,
+                fallbackDurationMs = durationMs,
+            )
         }
     }
 
@@ -219,12 +234,21 @@ class DownloadsViewModel(
         viewModelScope.launch {
             // External player (global toggle): share the downloaded file with an external app via its
             // FileProvider URI. Otherwise play it in the built-in player.
-            val pid = settings.activeProfileId.first()
+            val pid = profileDao.resolveExistingProfileId(settings.activeProfileId.first()) ?: return@launch
             if (!isDownloadAllowed(download, pid)) return@launch
             val start = downloadPlayback.start(pid, download.mediaType, download.itemId)
             // A Jellyfin download plays here, where its watched state can be reported back to the server.
             if (start.jellyfinSourceId == null && settings.externalPlayerFor(download.mediaType).first()) {
-                externalPlayerLauncher.launch(path, download.title)
+                val (seriesId, durationMs) = externalDownloadMeta(download)
+                externalPlayerCoordinator.launchDownload(
+                    mediaType = download.mediaType,
+                    itemId = download.itemId,
+                    seriesId = seriesId,
+                    filePath = path,
+                    title = download.title,
+                    profileId = pid,
+                    fallbackDurationMs = durationMs,
+                )
                 return@launch
             }
             playingFiles.started(path, categoryOf(download))
@@ -242,18 +266,34 @@ class DownloadsViewModel(
      */
     private suspend fun isDownloadAllowed(download: DownloadEntity, profileId: Long): Boolean = when (download.mediaType) {
         MediaType.MOVIE -> movieDao.getById(download.itemId)?.let {
-            AdultCategoryClassifier.allows(profileId, it.categoryId, profileDao, categoryDao) && !customize.sealsCategory(profileId, it.categoryId)
+            AdultCategoryClassifier.allows(profileId, it.categoryId, profileDao, categoryDao) &&
+                tv.own.owntv.features.adultfilter.AdultFilterHolder.isMovieAllowed(it, categoryDao) &&
+                !customize.sealsCategory(profileId, it.categoryId)
         } ?: allowsUnresolved(profileId)
         MediaType.EPISODE -> seriesDao.getEpisodeById(download.itemId)
             ?.let { seriesDao.getSeriesById(it.seriesId) }
-            ?.let { AdultCategoryClassifier.allows(profileId, it.categoryId, profileDao, categoryDao) && !customize.sealsCategory(profileId, it.categoryId) }
+            ?.let {
+                AdultCategoryClassifier.allows(profileId, it.categoryId, profileDao, categoryDao) &&
+                    tv.own.owntv.features.adultfilter.AdultFilterHolder.isSeriesAllowed(it, categoryDao) &&
+                    !customize.sealsCategory(profileId, it.categoryId)
+            }
             ?: allowsUnresolved(profileId)
         else -> true
     }
 
     /** A download whose film or show is gone: not on a kids profile, nor while a lock is closed (its category is unknown). */
     private suspend fun allowsUnresolved(profileId: Long): Boolean =
-        profileDao.getById(profileId)?.isKids == false && !customize.sealsItem(profileId, ItemCategory.Unresolved)
+        profileDao.getById(profileId)?.isKids == false &&
+            !tv.own.owntv.features.adultfilter.AdultFilterHolder.current.enabled &&
+            !customize.sealsItem(profileId, ItemCategory.Unresolved)
+
+    private suspend fun externalDownloadMeta(download: DownloadEntity): Pair<Long?, Long> = when (download.mediaType) {
+        MediaType.MOVIE -> null to (movieDao.getById(download.itemId)?.durationSecs?.takeIf { it > 0 }?.times(1000L) ?: 0L)
+        MediaType.EPISODE -> seriesDao.getEpisodeById(download.itemId)?.let { ep ->
+            ep.seriesId to (ep.durationSecs?.takeIf { it > 0 }?.times(1000L) ?: 0L)
+        } ?: (null to 0L)
+        else -> null to 0L
+    }
 
     /** The category of [download]'s film or show; null when its playlist no longer has it. */
     private suspend fun categoryOf(download: DownloadEntity): Long? = when (download.mediaType) {

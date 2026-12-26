@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="private_portal_title">Private playlist hub</string>
+    <string name="private_portal_description">Pull Xtream, M3U URL, M3U file, and Stalker playlists from your own private web page without scanning QR codes.</string>
+    <string name="private_portal_search_keywords">private portal hub sync remote playlist m3u xtream stalker url token</string>
+
+    <string name="private_portal_dialog_body">Enter your private portal manifest URL and optional secret token once. OwnTV will automatically import new playlists whenever you sync or open the app.</string>
+    <string name="private_portal_url_label">Portal manifest URL</string>
+    <string name="private_portal_url_placeholder">https://your-portal.workers.dev/api/manifest</string>
+    <string name="private_portal_token_label">Access token (optional)</string>
+    <string name="private_portal_token_placeholder">Secret bearer token</string>
+    <string name="private_portal_auto_sync">Auto-sync on startup</string>
+    <string name="private_portal_auto_sync_desc">Check your private page automatically when OwnTV opens.</string>
+
+    <string name="private_portal_sync_now">Sync now</string>
+    <string name="private_portal_save">Save</string>
+    <string name="private_portal_reset_synced">Reset synced list</string>
+    <string name="private_portal_syncing">Syncing from private hub…</string>
+    <string name="private_portal_status_idle">Not synced yet</string>
+    <string name="private_portal_status_ok">Synced %1$d new, %2$d already added</string>
+    <string name="private_portal_status_error">Sync failed: %1$s</string>
+    <string name="private_portal_status_no_url">Enter a manifest URL first</string>
+    <string name="private_portal_status_invalid_url">URL must start with https:// or http://</string>
+    <string name="private_portal_status_reset">Synced history cleared — next sync re-checks all entries</string>
+</resources>

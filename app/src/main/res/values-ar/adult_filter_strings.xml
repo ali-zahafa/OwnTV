@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="adult_filter_title">فلتر المحتوى للكبار</string>
+    <string name="adult_filter_description">إخفاء قنوات وفئات ومحتوى الكبار على مستوى التطبيق بالكامل عبر كل الـ playlists والبروفايلات. محمي برقم سري من 6 أرقام.</string>
+    <string name="adult_filter_search_keywords">كبار adult 18+ xxx اباحي سكس فلتر حجب باسورد رقم سري رقابة ابوية</string>
+
+    <string name="adult_filter_pin_label">رقم سري من 6 أرقام</string>
+    <string name="adult_filter_pin_placeholder">أدخل 6 أرقام</string>
+    <string name="adult_filter_pin_create_title">إنشاء رقم سري (6 أرقام)</string>
+    <string name="adult_filter_pin_create_hint">اختر رقماً سرياً من 6 أرقام لقفل الفلتر. لا يمكن إيقافه أو تعديل إعداداته بدونه.</string>
+    <string name="adult_filter_pin_confirm_title">تأكيد الرقم السري (6 أرقام)</string>
+    <string name="adult_filter_pin_mismatch">الرقمان غير متطابقين — حاول مرة أخرى</string>
+    <string name="adult_filter_pin_enter_title">أدخل الرقم السري لفلتر الكبار</string>
+    <string name="adult_filter_pin_wrong">رقم سري غير صحيح — حاول مرة أخرى</string>
+    <string name="adult_filter_pin_wait">محاولات خاطئة كثيرة — انتظر %1$d ث</string>
+    <string name="adult_filter_pin_progress">%1$d / 6 أرقام</string>
+
+    <string name="adult_filter_manage_on_body">الحماية مفعّلة على كل الـ playlists والبروفايلات. أي تعديل يُطبّق فوراً في كل مكان.</string>
+    <string name="adult_filter_manage_off_body">الحماية متوقفة حالياً. فعّلها لإخفاء محتوى الكبار عبر كل الـ playlists.</string>
+    <string name="adult_filter_turn_on">تفعيل الفلتر</string>
+    <string name="adult_filter_turn_off">إيقاف الفلتر</string>
+    <string name="adult_filter_change_pin">تغيير الرقم السري</string>
+    <string name="adult_filter_remove_pin">حذف الرقم السري</string>
+
+    <string name="adult_filter_filter_titles">فحص أسماء القنوات والعناوين أيضاً</string>
+    <string name="adult_filter_filter_titles_desc">يكتشف قنوات الكبار حتى لو كانت موضوعة داخل فئات عامة أو مختلطة.</string>
+
+    <string name="adult_filter_keywords_title">كلمات محظورة إضافية</string>
+    <string name="adult_filter_keywords_desc">كلمات أو أسماء قنوات إضافية لحجبها عبر كل الـ playlists.</string>
+    <string name="adult_filter_keywords_empty">لم تتم إضافة كلمات مخصصة بعد.</string>
+    <string name="adult_filter_keywords_add">إضافة كلمة</string>
+    <string name="adult_filter_keywords_placeholder">اكتب كلمة أو اسم قناة</string>
+    <string name="adult_filter_keywords_remove">حذف</string>
+    <string name="adult_filter_done">تم</string>
+
+    <plurals name="adult_filter_keywords_count">
+        <item quantity="zero">لا توجد كلمات مخصصة</item>
+        <item quantity="one">كلمة مخصصة واحدة</item>
+        <item quantity="two">كلمتان مخصصتان</item>
+        <item quantity="few">%1$d كلمات مخصصة</item>
+        <item quantity="many">%1$d كلمة مخصصة</item>
+        <item quantity="other">%1$d كلمة مخصصة</item>
+    </plurals>
+</resources>

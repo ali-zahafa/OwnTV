@@ -4,6 +4,7 @@ import tv.own.owntv.features.sports.SportsPlayback
 import tv.own.owntv.features.pip.PictureInPicture
 import tv.own.owntv.features.sports.SportsSettingsViewModel
 import tv.own.owntv.features.sports.SportsViewModel
+import org.koin.android.ext.koin.androidContext
 import org.koin.core.module.dsl.viewModel
 import org.koin.core.module.dsl.singleOf
 import org.koin.core.module.dsl.viewModelOf
@@ -17,6 +18,7 @@ import tv.own.owntv.features.settings.lock.SettingsPinViewModel
 import tv.own.owntv.features.downloads.DownloadsViewModel
 import tv.own.owntv.features.recordings.RecordingsViewModel
 import tv.own.owntv.features.epg.EpgViewModel
+import tv.own.owntv.features.externalplayer.ExternalPlayerCoordinator
 import tv.own.owntv.core.content.SearchReader
 import tv.own.owntv.core.home.HomeFeedReader
 import tv.own.owntv.core.live.GuideReader
@@ -56,6 +58,17 @@ import tv.own.owntv.features.subtitles.SubtitleSearchViewModel
  * reordering is safe and a missing binding fails immediately, naming the type.
  */
 val appModule = module {
+    // Keeps Now trending fresh (startup, resume, and Home settings' Refresh now). One instance, so its
+    // lock and timers are shared by the shell and the settings screen.
+    single {
+        tv.own.owntv.features.home.TrendingRefresher.create(
+            context = androidContext(),
+            settings = get(),
+            sourceDao = get(),
+            connectivity = get(),
+            scheduler = get(),
+        )
+    }
     viewModelOf(::ShellViewModel)
     // Home's rails are core's, shared with the phone app; the view model only decorates them.
     // LiveEpgReader is registered because GuideReader now needs one: a guide row whose stored data
@@ -74,6 +87,7 @@ val appModule = module {
     single<kotlinx.coroutines.CoroutineScope> {
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)
     }
+    singleOf(::ExternalPlayerCoordinator)
     viewModelOf(::HomeViewModel)
     viewModelOf(::SetupViewModel)
     viewModelOf(::DisplaySizeViewModel)
@@ -119,7 +133,7 @@ val appModule = module {
             historyDao = get(), userDataWriter = get(), progressDao = get(), profileDao = get(),
             sourceDao = get(), settings = get(), customize = get(), player = get(),
             downloadManager = get(), launcherIntegrationRepository = get(), contentOrderDao = get(),
-            customCategoryDao = get(), metadata = get(), externalPlayerLauncher = get(),
+            customCategoryDao = get(), metadata = get(), externalPlayerCoordinator = get(),
             streamUrlResolver = get(), subtitleController = get(), skip = get(),
             jellyfinProgress = get(), providerDetails = get(),
         )
@@ -136,7 +150,7 @@ val appModule = module {
             sourceDao = get(), seriesRepository = get(), settings = get(), customize = get(),
             player = get(), downloadManager = get(), launcherIntegrationRepository = get(),
             contentOrderDao = get(), customCategoryDao = get(), seriesSortOrderDao = get(),
-            metadata = get(), externalPlayerLauncher = get(), streamUrlResolver = get(),
+            metadata = get(), externalPlayerCoordinator = get(), streamUrlResolver = get(),
             subtitleController = get(), skip = get(),
         )
     }
@@ -235,4 +249,12 @@ val appModule = module {
     viewModelOf(::RailCountsViewModel)
     viewModelOf(::CategoryLockViewModel)
     single { tv.own.owntv.features.settings.lock.MenuChangeGate(get()) }
+    single(createdAtStart = true) {
+        tv.own.owntv.features.adultfilter.AdultFilterStore(
+            androidContext(),
+            get(),
+        ).also { tv.own.owntv.features.adultfilter.AdultFilterHolder.install(it) }
+    }
+    single { tv.own.owntv.features.privateportal.PrivatePortalStore(androidContext(), get()) }
+    single { tv.own.owntv.features.privateportal.PrivatePortalSync(get(), get(), get(), get()) }
 }

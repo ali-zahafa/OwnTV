@@ -653,16 +653,31 @@ class LiveViewModel(
      * adult groups left them all visible under ALL). Resolving the hidden category keys to ids here lets
      * those lists filter the channels out, so hiding a group hides its channels everywhere.
      */
+    private val liveCategoryNames: StateFlow<Map<Long, String>> = ctx
+        .flatMapLatest { c ->
+            if (c.profileId < 0) flowOf(emptyMap())
+            else categoryDao.observe(c.sourceIds, MediaType.LIVE).map { cats -> cats.associate { it.id to it.name } }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+
     private val hiddenCategoryIds: StateFlow<Set<Long>> = ctx
         .flatMapLatest { c ->
             if (c.profileId < 0) {
                 flowOf(emptySet())
             } else {
-                combine(categoryDao.observe(c.sourceIds, MediaType.LIVE), custom, profileDao.observeById(c.profileId)) { cats, cust, profile ->
-                    tv.own.owntv.core.content.AdultCategoryClassifier.hiddenCategoryIds(
+                combine(
+                    categoryDao.observe(c.sourceIds, MediaType.LIVE),
+                    custom,
+                    profileDao.observeById(c.profileId),
+                    tv.own.owntv.features.adultfilter.AdultFilterHolder.policy,
+                ) { cats, cust, profile, adultPolicy ->
+                    adultPolicy.addHiddenCategoryIds(
                         cats,
-                        cust.hiddenCategories,
-                        profile?.isKids == true,
+                        tv.own.owntv.core.content.AdultCategoryClassifier.hiddenCategoryIds(
+                            cats,
+                            cust.hiddenCategories,
+                            profile?.isKids == true,
+                        ),
                     )
                 }
             }
@@ -673,8 +688,16 @@ class LiveViewModel(
     private val sealedCategoryIds: Flow<Set<Long>> = custom.map { it.sealedCategoryIds }.distinctUntilChanged()
 
     /** Customizations + resolved hidden-category ids, bundled so the list pipeline takes one flow. */
-    private data class CustState(val cust: SectionCustomizations, val hiddenCats: Set<Long>)
-    private val custResolved: StateFlow<CustState?> = combine(customOnceRead, hiddenCategoryIds) { c, h -> c?.let { CustState(it, h) } }
+    private data class CustState(
+        val cust: SectionCustomizations,
+        val hiddenCats: Set<Long>,
+        val adultPolicy: tv.own.owntv.features.adultfilter.AdultFilterPolicy = tv.own.owntv.features.adultfilter.AdultFilterPolicy.DISABLED,
+    )
+    private val custResolved: StateFlow<CustState?> = combine(
+        customOnceRead,
+        hiddenCategoryIds,
+        tv.own.owntv.features.adultfilter.AdultFilterHolder.policy,
+    ) { c, h, adult -> c?.let { CustState(it, h, adult) } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     /** A rail with the context and the built-in lists it was built for. */
@@ -697,16 +720,17 @@ class LiveViewModel(
                 // Catch-up sits between History and All, but ONLY when the provider actually advertises
                 // an archive — otherwise every user without catch-up gets a folder that can never fill.
                 channelDao.lockAwareCatchupCount(c.sourceIds.ifEmpty { listOf(-1L) }, sealedCategoryIds).distinctUntilChanged(),
-                profileDao.observeById(c.profileId),
-            ) { cats, cust, (sort, builtIns), catchupCount, profile ->
+                combine(profileDao.observeById(c.profileId), tv.own.owntv.features.adultfilter.AdultFilterHolder.policy) { p, a -> p to a },
+            ) { cats, cust, (sort, builtIns), catchupCount, (profile, adultPolicy) ->
                 // The categories follow the sort chip too (A–Z by shown name, custom categories
                 // included); a category the user moved keeps its place in either sort. Custom categories
                 // ride the SAME customization keys, so renames/hides/reorders apply to them too.
-                val folders = cats.railCategories(
+                val visibleCats = if (adultPolicy.enabled) cats.filterNot { adultPolicy.isAdultCategory(it.name) } else cats
+                val folders = visibleCats.railCategories(
                     cust,
                     kids = profile?.isKids == true,
                     alphabetical = sort == SettingsRepository.SortMode.ALPHA,
-                )
+                ).filterNot { adultPolicy.enabled && adultPolicy.isAdultCategory(it.displayName) }
                 val multiSourceNames = c.sourceNames.takeIf { it.size > 1 }.orEmpty()
                 val categoriesById = cats.associateBy { it.id }
                 RailBuild(c, builtIns, railWithCatchup(catchupCount > 0, builtIns) + folders.map { e ->
@@ -755,10 +779,13 @@ class LiveViewModel(
                 val cust = cs.cust
                 val hiddenCats = cs.hiddenCats
                 val movedFrom = cust.movedFromOrigin
-                if (cust.hiddenItems.isEmpty() && cust.itemNames.isEmpty() && hiddenCats.isEmpty() && movedFrom.isEmpty() && cust.sealedCategories.isEmpty()) paging
+                val adult = cs.adultPolicy
+                val catNames = liveCategoryNames.value
+                if (cust.hiddenItems.isEmpty() && cust.itemNames.isEmpty() && hiddenCats.isEmpty() && movedFrom.isEmpty() && cust.sealedCategories.isEmpty() && !adult.enabled) paging
                 else paging
                     .filter { ch ->
                         isChannelVisible(ch, cust, hiddenCats, key) &&
+                            !adult.isAdultChannel(ch.name, catNames[ch.categoryId], ch.streamUrl) &&
                             // Moved-out items leave ONLY their origin folder (they stay in All/search).
                             (movedFrom[CustomizeKeys.channel(ch)]?.let { origin ->
                                 key !is LiveKey.Folder || origin != folderContextKeys.value[key.id]
@@ -1411,8 +1438,14 @@ class LiveViewModel(
         }
         val cust = custom.value
         val hiddenCats = hiddenCategoryIds.value
+        val adult = tv.own.owntv.features.adultfilter.AdultFilterHolder.current
+        val catNames = liveCategoryNames.value
         return raw
-            .filter { CustomizeKeys.channel(it) !in cust.hiddenItems && (it.categoryId == null || it.categoryId !in hiddenCats) }
+            .filter {
+                CustomizeKeys.channel(it) !in cust.hiddenItems &&
+                    (it.categoryId == null || it.categoryId !in hiddenCats) &&
+                    !adult.isAdultChannel(it.name, catNames[it.categoryId], it.streamUrl)
+            }
             .map { ch -> cust.itemNames[CustomizeKeys.channel(ch)]?.let { ch.copy(name = it) } ?: ch }
     }
 
@@ -1421,18 +1454,27 @@ class LiveViewModel(
         val c = ctx.value
         if (c.profileId < 0) return emptyList()
         val cs = custResolved.value ?: return emptyList()
+        val adult = cs.adultPolicy
+        val catNames = liveCategoryNames.value
         return withContext(Dispatchers.IO) {
             customCategoryDao.snapshotChannels(c.profileId, key.id, c.sourceIds.ifEmpty { listOf(-1L) }, sortMode.value == SettingsRepository.SortMode.ALPHA, ZAP_LIST_LIMIT)
         }
-            .filter { isChannelVisible(it, cs.cust, cs.hiddenCats, key) }
+            .filter {
+                isChannelVisible(it, cs.cust, cs.hiddenCats, key) &&
+                    !adult.isAdultChannel(it.name, catNames[it.categoryId], it.streamUrl)
+            }
             .map { ch -> cs.cust.itemNames[CustomizeKeys.channel(ch)]?.let { ch.copy(name = it) } ?: ch }
     }
 
     /** One provider category, in its manual order — the in-player category browser's pick. */
     private suspend fun channelsInCategory(categoryId: Long): List<ChannelEntity> {
         val pid = currentProfileId()?.takeIf { !customize.sealsCategory(it, categoryId) } ?: return emptyList()
+        val adult = tv.own.owntv.features.adultfilter.AdultFilterHolder.current
+        val catNames = liveCategoryNames.value
+        if (adult.isAdultCategory(catNames[categoryId])) return emptyList()
         val ctxKey = folderContextKeys.value[categoryId] ?: ""
         return channelDao.snapshotByCategoryManual(categoryId, pid, ctxKey, sortMode.value == SettingsRepository.SortMode.ALPHA, ZAP_LIST_LIMIT)
+            .filterNot { adult.isAdultChannel(it.name, catNames[it.categoryId], it.streamUrl) }
     }
 
     /** [channel]'s own provider category, with the same hide/rename treatment the browsing lists get,
@@ -1450,8 +1492,14 @@ class LiveViewModel(
         }
         val cust = custom.value
         val hiddenCats = hiddenCategoryIds.value
+        val adult = tv.own.owntv.features.adultfilter.AdultFilterHolder.current
+        val catNames = liveCategoryNames.value
         return raw
-            .filter { CustomizeKeys.channel(it) !in cust.hiddenItems && (it.categoryId == null || it.categoryId !in hiddenCats) }
+            .filter {
+                CustomizeKeys.channel(it) !in cust.hiddenItems &&
+                    (it.categoryId == null || it.categoryId !in hiddenCats) &&
+                    !adult.isAdultChannel(it.name, catNames[it.categoryId], it.streamUrl)
+            }
             .map { ch -> cust.itemNames[CustomizeKeys.channel(ch)]?.let { ch.copy(name = it) } ?: ch }
     }
 
@@ -1461,8 +1509,14 @@ class LiveViewModel(
         val pid = currentProfileId() ?: return emptyList()
         val cust = custom.value
         val hiddenCats = hiddenCategoryIds.value
+        val adult = tv.own.owntv.features.adultfilter.AdultFilterHolder.current
+        val catNames = liveCategoryNames.value
         return channelDao.recentlyWatchedWithTimestamp(pid, limit).first()
-            .filter { (ch) -> CustomizeKeys.channel(ch) !in cust.hiddenItems && (ch.categoryId == null || ch.categoryId !in hiddenCats) }
+            .filter { (ch) ->
+                CustomizeKeys.channel(ch) !in cust.hiddenItems &&
+                    (ch.categoryId == null || ch.categoryId !in hiddenCats) &&
+                    !adult.isAdultChannel(ch.name, catNames[ch.categoryId], ch.streamUrl)
+            }
             .map { e -> cust.itemNames[CustomizeKeys.channel(e.channel)]?.let { e.copy(channel = e.channel.copy(name = it)) } ?: e }
     }
 
@@ -1478,6 +1532,14 @@ class LiveViewModel(
     init {
         // The previewed channel's category was just locked: its picture and its info pane go.
         viewModelScope.launch { _previewChannel.whileSealed(sealedCategoryIds) { it.categoryId }.collect { if (_previewChannel.value?.id == it.id) stopPreview() } }
+        viewModelScope.launch {
+            tv.own.owntv.features.adultfilter.AdultFilterHolder.policy.collect { policy ->
+                val ch = _previewChannel.value ?: return@collect
+                if (policy.enabled && policy.isAdultChannel(ch.name, liveCategoryNames.value[ch.categoryId], ch.streamUrl)) {
+                    stopPreview()
+                }
+            }
+        }
         viewModelScope.launch {
             livePreviewAudio.collect { on ->
                 if (!liveOnExo.value && previewEngine.currentUrl != null) previewEngine.setMuted(!on)
@@ -1536,7 +1598,10 @@ class LiveViewModel(
     suspend fun isVisibleToActiveProfile(channel: ChannelEntity): Boolean {
         val current = ctx.first { it.profileId >= 0L }
         if (channel.sourceId !in current.sourceIds) return false
-        if (!tv.own.owntv.core.content.AdultCategoryClassifier.allows(current.profileId, channel.categoryId, profileDao, categoryDao) || customize.sealsCategory(current.profileId, channel.categoryId)) return false
+        if (!tv.own.owntv.core.content.AdultCategoryClassifier.allows(current.profileId, channel.categoryId, profileDao, categoryDao) ||
+            !tv.own.owntv.features.adultfilter.AdultFilterHolder.isChannelAllowed(channel, categoryDao) ||
+            customize.sealsCategory(current.profileId, channel.categoryId)
+        ) return false
         val customizations = customize.observeVisible(current.profileId, MediaType.LIVE).first()
         if (CustomizeKeys.channel(channel) in customizations.hiddenItems) return false
         val category = channel.categoryId?.let { categoryDao.getById(it) }
@@ -1700,11 +1765,16 @@ class LiveViewModel(
                     }
                 }
                 val currentCustom = custom.value
+                val adult = tv.own.owntv.features.adultfilter.AdultFilterHolder.current
+                val catNames = liveCategoryNames.value
 
                 // Stage 1: query the currently playing source.
                 val currentSourceCandidates = channelDao.findByNumber(
                     listOf(currentChannel.sourceId), number,
-                ).filter { isChannelVisible(it, currentCustom, activeHiddenCats) }
+                ).filter {
+                    isChannelVisible(it, currentCustom, activeHiddenCats) &&
+                        !adult.isAdultChannel(it.name, catNames[it.categoryId], it.streamUrl)
+                }
 
                 if (currentSourceCandidates.isNotEmpty()) {
                     val resolvedId = tv.own.owntv.player.resolveDirectTuneCandidate(
@@ -1722,7 +1792,10 @@ class LiveViewModel(
                 if (fallbackSourceIds.isEmpty()) return@withContext ChannelNumberLookupResult.NotFound
 
                 val fallbackCandidates = channelDao.findByNumber(fallbackSourceIds, number)
-                    .filter { isChannelVisible(it, currentCustom, activeHiddenCats) }
+                    .filter {
+                        isChannelVisible(it, currentCustom, activeHiddenCats) &&
+                            !adult.isAdultChannel(it.name, catNames[it.categoryId], it.streamUrl)
+                    }
                 if (fallbackCandidates.isEmpty()) return@withContext ChannelNumberLookupResult.NotFound
 
                 val r = tv.own.owntv.player.resolveDirectTuneCandidate(
@@ -1818,7 +1891,7 @@ class LiveViewModel(
     fun playExternal(channel: ChannelEntity) {
         viewModelScope.launch {
             val pid = currentProfileId() ?: return@launch
-            if (!tv.own.owntv.core.content.AdultCategoryClassifier.allows(pid, channel.categoryId, profileDao, categoryDao) || customize.sealsCategory(pid, channel.categoryId)) return@launch
+            if (!tv.own.owntv.core.content.AdultCategoryClassifier.allows(pid, channel.categoryId, profileDao, categoryDao) || !tv.own.owntv.features.adultfilter.AdultFilterHolder.isChannelAllowed(channel, categoryDao) || customize.sealsCategory(pid, channel.categoryId)) return@launch
             val source = withContext(Dispatchers.IO) { sourceDao.getById(channel.sourceId) }
             val url = if (streamUrlResolver.needsResolve(source)) {
                 withContext(Dispatchers.IO) {
@@ -1875,7 +1948,7 @@ class LiveViewModel(
      *  so the in-flight rebuild it owns isn't killed by its own play. */
     private suspend fun playChannel(channel: ChannelEntity) {
         val pid = currentProfileId() ?: return
-        if (!tv.own.owntv.core.content.AdultCategoryClassifier.allows(pid, channel.categoryId, profileDao, categoryDao) || customize.sealsCategory(pid, channel.categoryId)) return
+        if (!tv.own.owntv.core.content.AdultCategoryClassifier.allows(pid, channel.categoryId, profileDao, categoryDao) || !tv.own.owntv.features.adultfilter.AdultFilterHolder.isChannelAllowed(channel, categoryDao) || customize.sealsCategory(pid, channel.categoryId)) return
         // Live TV set to play externally: hand the channel over instead of tuning an in-app engine.
         // History is still recorded, so the channel shows up in History/Recently watched either way.
         // A protected channel stays in-app whatever this setting says: no standard intent extra
@@ -2006,7 +2079,7 @@ class LiveViewModel(
     fun playCatchupExternal(ch: ChannelEntity, programme: tv.own.owntv.core.database.entity.EpgProgrammeEntity) {
         viewModelScope.launch {
             val pid = currentProfileId() ?: return@launch
-            if (!tv.own.owntv.core.content.AdultCategoryClassifier.allows(pid, ch.categoryId, profileDao, categoryDao) || customize.sealsCategory(pid, ch.categoryId)) return@launch
+            if (!tv.own.owntv.core.content.AdultCategoryClassifier.allows(pid, ch.categoryId, profileDao, categoryDao) || !tv.own.owntv.features.adultfilter.AdultFilterHolder.isChannelAllowed(ch, categoryDao) || customize.sealsCategory(pid, ch.categoryId)) return@launch
             val url = archiveUrls.forProgramme(ch, programme) ?: run {
                 _catchupUnavailable.tryEmit(Unit)
                 return@launch
@@ -2049,7 +2122,7 @@ class LiveViewModel(
         // over the programme a moment later.
         live.launch {
             val pid = currentProfileId() ?: return@launch
-            if (!tv.own.owntv.core.content.AdultCategoryClassifier.allows(pid, ch.categoryId, profileDao, categoryDao) || customize.sealsCategory(pid, ch.categoryId)) return@launch
+            if (!tv.own.owntv.core.content.AdultCategoryClassifier.allows(pid, ch.categoryId, profileDao, categoryDao) || !tv.own.owntv.features.adultfilter.AdultFilterHolder.isChannelAllowed(ch, categoryDao) || customize.sealsCategory(pid, ch.categoryId)) return@launch
             val url = archiveUrls.forProgramme(ch, programme) ?: run {
                 _catchupUnavailable.tryEmit(Unit)
                 return@launch

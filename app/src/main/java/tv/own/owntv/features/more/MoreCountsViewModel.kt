@@ -143,12 +143,16 @@ class MoreCountsViewModel(
     }
 
     /** Rebuilt whenever the favourite counts change, so starring or removing shows at once. */
-    val favouriteLists: StateFlow<FavouriteLists> = combine(ctx, favorites, reload, visible) { c, _, _, v -> c to v }
-        .flatMapLatest { (c, v) -> flow { emit(loadFavourites(c, Sealed(v))) } }
+    val favouriteLists: StateFlow<FavouriteLists> = combine(
+        ctx, favorites, reload, visible, tv.own.owntv.features.adultfilter.AdultFilterHolder.policy,
+    ) { c, _, _, v, adult -> Triple(c, v, adult) }
+        .flatMapLatest { (c, v, adult) -> flow { emit(loadFavourites(c, Sealed(v), adult)) } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), FavouriteLists())
 
-    val historyLists: StateFlow<HistoryLists> = combine(ctx, history, visible) { c, _, v -> c to v }
-        .flatMapLatest { (c, v) -> flow { emit(loadHistory(c, Sealed(v))) } }
+    val historyLists: StateFlow<HistoryLists> = combine(
+        ctx, history, visible, tv.own.owntv.features.adultfilter.AdultFilterHolder.policy,
+    ) { c, _, v, adult -> Triple(c, v, adult) }
+        .flatMapLatest { (c, v, adult) -> flow { emit(loadHistory(c, Sealed(v), adult)) } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HistoryLists())
 
     private class Sealed(private val visible: Map<MediaType, SectionCustomizations>) {
@@ -160,11 +164,17 @@ class MoreCountsViewModel(
 
     private fun ids(c: ActiveProfileSources, type: MediaType) = c.sourceIdsFor(type).ifEmpty { listOf(-1L) }
 
-    private suspend fun loadFavourites(c: ActiveProfileSources, sealed: Sealed): FavouriteLists {
+    private suspend fun loadFavourites(
+        c: ActiveProfileSources,
+        sealed: Sealed,
+        adult: tv.own.owntv.features.adultfilter.AdultFilterPolicy,
+    ): FavouriteLists {
         if (c.profileId < 0) return FavouriteLists()
         val key = ContentOrderEntity.FAV_CONTEXT
+        val categoryDao = org.koin.core.context.GlobalContext.get().get<tv.own.owntv.core.database.dao.CategoryDao>()
         val live = channelDao.snapshotFavoritesManual(c.profileId, key, ids(c, MediaType.LIVE), LIST_LIMIT)
             .filterNot { sealed.holds(MediaType.LIVE, it.categoryId) }
+            .filterNot { adult.enabled && adult.isAdultChannel(it.name, it.categoryId?.let { id -> categoryDao.getById(id)?.name }, it.streamUrl) }
         val now = System.currentTimeMillis()
         val onNow = if (live.isEmpty()) emptyMap() else guide.onNow(
             channels = live,
@@ -178,25 +188,36 @@ class MoreCountsViewModel(
             live = live,
             onNow = onNow,
             movies = movieDao.snapshotFavoritesManual(c.profileId, key, ids(c, MediaType.MOVIE), LIST_LIMIT)
-                .filterNot { sealed.holds(MediaType.MOVIE, it.categoryId) },
+                .filterNot { sealed.holds(MediaType.MOVIE, it.categoryId) }
+                .filterNot { adult.enabled && adult.isAdultVod(it.name, it.categoryId?.let { id -> categoryDao.getById(id)?.name }, it.plot) },
             series = seriesDao.snapshotFavoritesManual(c.profileId, key, ids(c, MediaType.SERIES), LIST_LIMIT)
-                .filterNot { sealed.holds(MediaType.SERIES, it.categoryId) },
+                .filterNot { sealed.holds(MediaType.SERIES, it.categoryId) }
+                .filterNot { adult.enabled && adult.isAdultVod(it.name, it.categoryId?.let { id -> categoryDao.getById(id)?.name }, it.plot) },
             now = now,
         )
     }
 
-    private suspend fun loadHistory(c: ActiveProfileSources, sealed: Sealed): HistoryLists {
+    private suspend fun loadHistory(
+        c: ActiveProfileSources,
+        sealed: Sealed,
+        adult: tv.own.owntv.features.adultfilter.AdultFilterPolicy,
+    ): HistoryLists {
         val pid = c.profileId
         if (pid < 0) return HistoryLists()
+        val categoryDao = org.koin.core.context.GlobalContext.get().get<tv.own.owntv.core.database.dao.CategoryDao>()
         fun watched(type: MediaType) = suspend { historyDao.getForProfileType(pid, type).associate { it.itemId to it.watchedAt } }
         val live = channelDao.recentlyWatchedWithTimestampFiltered(pid, ids(c, MediaType.LIVE), LIST_LIMIT).first()
-            .filterNot { sealed.holds(MediaType.LIVE, it.channel.categoryId) }.map {
+            .filterNot { sealed.holds(MediaType.LIVE, it.channel.categoryId) }
+            .filterNot { adult.enabled && adult.isAdultChannel(it.channel.name, it.channel.categoryId?.let { id -> categoryDao.getById(id)?.name }, it.channel.streamUrl) }
+            .map {
             HistoryEntry(MediaType.LIVE, it.channel.id, it.channel.name, null, it.channel, null, null, it.watchedAt, 0L, 0L)
         }
         val movieAt = watched(MediaType.MOVIE)()
         val movieProgress = progressDao.getForProfileType(pid, MediaType.MOVIE).associateBy { it.itemId }
         val movies = movieDao.recentlyWatchedSnapshot(pid, ids(c, MediaType.MOVIE), LIST_LIMIT)
-            .filterNot { sealed.holds(MediaType.MOVIE, it.categoryId) }.map { m ->
+            .filterNot { sealed.holds(MediaType.MOVIE, it.categoryId) }
+            .filterNot { adult.enabled && adult.isAdultVod(it.name, it.categoryId?.let { id -> categoryDao.getById(id)?.name }, it.plot) }
+            .map { m ->
             val p = movieProgress[m.id]
             HistoryEntry(
                 MediaType.MOVIE, m.id, m.name, m.backdropUrl ?: m.posterUrl, null, m.year ?: m.parsedYear, null,
@@ -205,7 +226,9 @@ class MoreCountsViewModel(
         }
         val seriesAt = watched(MediaType.SERIES)()
         val series = seriesDao.recentlyWatchedSnapshot(pid, ids(c, MediaType.SERIES), LIST_LIMIT)
-            .filterNot { sealed.holds(MediaType.SERIES, it.categoryId) }.map { s ->
+            .filterNot { sealed.holds(MediaType.SERIES, it.categoryId) }
+            .filterNot { adult.enabled && adult.isAdultVod(it.name, it.categoryId?.let { id -> categoryDao.getById(id)?.name }, it.plot) }
+            .map { s ->
             val episode = progressDao.lastWatchedEpisodeId(pid, s.id)?.let { seriesDao.getEpisodeById(it) }
             val p = episode?.let { progressDao.get(pid, MediaType.EPISODE, it.id) }
             HistoryEntry(
