@@ -76,6 +76,9 @@ jobs:
 
       - name: Build ARM Release APK (R8 shrunk, arm64-v8a + armeabi-v7a)
         working-directory: OwnTV
+        env:
+          PRIVATE_PORTAL_URL: ${{ secrets.PRIVATE_PORTAL_URL }}
+          PRIVATE_PORTAL_TOKEN: ${{ secrets.PRIVATE_PORTAL_TOKEN }}
         run: |
           chmod +x ./gradlew
           test -s "$KEYSTORE_FILE"

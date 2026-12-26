@@ -90,6 +90,19 @@ android {
             ?: ""
         buildConfigField("String", "TMDB_EDGE_KEY", "\"${edgeKey.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
 
+        // Optional pre-baked Private Playlist Hub URL & token injected at CI build time via secrets
+        // so the user never has to type them with the TV remote. Blank on public/fresh builds.
+        val privatePortalUrl = System.getenv("PRIVATE_PORTAL_URL")
+            ?: providers.gradleProperty("owntv.privatePortalUrl").orNull
+            ?: localSigningProps.getProperty("owntv.privatePortalUrl")
+            ?: ""
+        val privatePortalToken = System.getenv("PRIVATE_PORTAL_TOKEN")
+            ?: providers.gradleProperty("owntv.privatePortalToken").orNull
+            ?: localSigningProps.getProperty("owntv.privatePortalToken")
+            ?: ""
+        buildConfigField("String", "PRIVATE_PORTAL_URL", "\"${privatePortalUrl.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
+        buildConfigField("String", "PRIVATE_PORTAL_TOKEN", "\"${privatePortalToken.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
+
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

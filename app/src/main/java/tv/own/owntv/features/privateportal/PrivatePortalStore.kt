@@ -14,12 +14,14 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+import tv.own.owntv.BuildConfig
+
 private val Context.privatePortalDataStore by preferencesDataStore(name = "private_portal")
 
 data class PrivatePortalState(
     val loaded: Boolean = false,
-    val manifestUrl: String = "",
-    val accessToken: String = "",
+    val manifestUrl: String = BuildConfig.PRIVATE_PORTAL_URL,
+    val accessToken: String = BuildConfig.PRIVATE_PORTAL_TOKEN,
     val autoSync: Boolean = true,
     val syncedIds: Set<String> = emptySet(),
     val lastSyncAt: Long = 0L,
@@ -37,8 +39,8 @@ class PrivatePortalStore(
         .map { prefs ->
             PrivatePortalState(
                 loaded = true,
-                manifestUrl = prefs[KEY_URL].orEmpty(),
-                accessToken = prefs[KEY_TOKEN].orEmpty(),
+                manifestUrl = prefs[KEY_URL]?.takeIf { it.isNotBlank() } ?: BuildConfig.PRIVATE_PORTAL_URL,
+                accessToken = prefs[KEY_TOKEN]?.takeIf { it.isNotBlank() } ?: BuildConfig.PRIVATE_PORTAL_TOKEN,
                 autoSync = prefs[KEY_AUTO_SYNC] ?: true,
                 syncedIds = prefs[KEY_SYNCED_IDS].orEmpty(),
                 lastSyncAt = prefs[KEY_LAST_SYNC_AT] ?: 0L,
