@@ -17,7 +17,7 @@
     <string name="private_portal_reset_synced">تصفير سجل المزامنة</string>
     <string name="private_portal_syncing">جاري المزامنة من صفحتك الخاصة…</string>
     <string name="private_portal_status_idle">لم تتم المزامنة بعد</string>
-    <string name="private_portal_status_ok">تمت إضافة %1$d قائمة جديدة (%2$d موجودة مسبقاً)</string>
+    <string name="private_portal_status_ok">تمت المزامنة — جديد: %1$d · موجود: %2$d</string>
     <string name="private_portal_status_error">فشلت المزامنة: %1$s</string>
     <string name="private_portal_status_no_url">أدخل رابط الصفحة الخاصة أولاً</string>
     <string name="private_portal_status_invalid_url">الرابط لازم يبدأ بـ https:// أو http://</string>
