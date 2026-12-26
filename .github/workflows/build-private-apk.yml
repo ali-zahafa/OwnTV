@@ -74,9 +74,21 @@ jobs:
           chmod +x ./gradlew
           ./gradlew -Powntv.corePath=../OwnTV_Core :app:testStandardDebugUnitTest --tests "tv.own.owntv.features.adultfilter.*" --tests "tv.own.owntv.features.privateportal.*" --tests "tv.own.owntv.features.externalplayer.*" --tests "tv.own.owntv.features.home.TrendingRefresherTest" --no-daemon
 
+      - name: Compute release version
+        run: |
+          VERSION_NAME="5.2.${GITHUB_RUN_NUMBER}"
+          VERSION_CODE=$((100000 + GITHUB_RUN_NUMBER))
+          RELEASE_TAG="v${VERSION_NAME}"
+          echo "VERSION_NAME=${VERSION_NAME}" >> "$GITHUB_ENV"
+          echo "VERSION_CODE=${VERSION_CODE}" >> "$GITHUB_ENV"
+          echo "RELEASE_TAG=${RELEASE_TAG}" >> "$GITHUB_ENV"
+          echo "Prepared version ${VERSION_NAME} (versionCode=${VERSION_CODE}, tag=${RELEASE_TAG})"
+
       - name: Build ARM Release APK (R8 shrunk, arm64-v8a + armeabi-v7a)
         working-directory: OwnTV
         env:
+          VERSION_NAME: ${{ env.VERSION_NAME }}
+          VERSION_CODE: ${{ env.VERSION_CODE }}
           PRIVATE_PORTAL_URL: ${{ secrets.PRIVATE_PORTAL_URL }}
           PRIVATE_PORTAL_TOKEN: ${{ secrets.PRIVATE_PORTAL_TOKEN }}
         run: |
@@ -103,25 +115,26 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="private-release-${GITHUB_RUN_NUMBER}"
+          TAG="${RELEASE_TAG}"
           if [ "$SIGN_MODE" = "custom" ]; then
             SIGN_NOTE="Signed with your repository release keystore."
           else
             SIGN_NOTE="Signed with a temporary self-signed key (installable directly; add KEYSTORE_BASE64 / KEYSTORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD secrets for in-place upgrades across future builds)."
           fi
           cat <<EOF > "$RUNNER_TEMP/release-notes.md"
-          R8-shrunk ARM Release APK (arm64-v8a + armeabi-v7a, minSdk 26, size: ${APK_SIZE}) built from feat/adult-filter-private-portal.
+          R8-shrunk ARM Release APK (arm64-v8a + armeabi-v7a, minSdk 26, version: ${VERSION_NAME}, size: ${APK_SIZE}) built from feat/adult-filter-private-portal.
 
           ${SIGN_NOTE}
 
           Includes:
+          - In-app auto-updater pointed to ali-zahafa/OwnTV (/releases/latest) with numeric versioning
           - Global Adult Content Filter ON by default across all profiles & playlists (optional 6-digit PIN lock)
           - Persisted provider isAdult flag (Xtream, M3U, Stalker — Room v60)
           - Whole-word & anchored multilingual/Arabic matcher + exact allowlist + comma-separated blocked names
           - Enforced across Live, VOD, Series, Search, Favorites, Recent, Home/Watch Next, EPG, Multiview, Sports, Downloads, Deep links & Playback
           - One-shot purge of pre-existing adult rows on first run + hidden counter in Settings + per-playlist cache
           - 3-second OK/Enter long-press side menu shortcut (Live channels / Movies / Series, RTL-aware, Back stack)
-          - Private Playlist Hub (Xtream, M3U URL, uploaded M3U file, Stalker)
+          - Private Playlist Hub (Xtream, M3U URL, uploaded M3U file, Stalker) with two-way profile sync
           - External player progress/history sync & auto-next episode
           - Daily Now Trending auto-refresh & manual refresh
           EOF
@@ -129,6 +142,6 @@ jobs:
           gh release create "$TAG" dist/OwnTV-Private-Filter-arm-release.apk \
             --repo "${{ github.repository }}" \
             --target "${{ github.sha }}" \
-            --prerelease \
-            --title "OwnTV Private Release #${GITHUB_RUN_NUMBER} (${APK_SIZE})" \
+            --latest \
+            --title "OwnTV Private v${VERSION_NAME} (${APK_SIZE})" \
             --notes-file "$RUNNER_TEMP/release-notes.md"
