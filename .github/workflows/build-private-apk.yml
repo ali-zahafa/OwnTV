@@ -38,8 +38,12 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
-            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            ls -la "$RUNNER_TEMP/release.keystore"
             echo "KEYSTORE_FILE=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
+            echo "KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
             echo "SIGN_MODE=custom" >> "$GITHUB_ENV"
             echo "Using repository release keystore."
           else
@@ -71,7 +75,8 @@ jobs:
         working-directory: OwnTV
         run: |
           chmod +x ./gradlew
-          ./gradlew -Powntv.corePath=../OwnTV_Core :app:assembleStandardRelease --no-daemon --stacktrace
+          test -s "$KEYSTORE_FILE"
+          ./gradlew -Powntv.corePath=../OwnTV_Core :app:assembleStandardRelease --no-daemon --no-configuration-cache --stacktrace
 
       - name: Copy APK & measure size
         run: |
