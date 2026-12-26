@@ -41,4 +41,29 @@
         <item quantity="many">%1$d كلمة مخصصة</item>
         <item quantity="other">%1$d كلمة مخصصة</item>
     </plurals>
+
+    <string name="adult_filter_set_pin">تعيين رقم سري (6 أرقام)</string>
+    <string name="adult_filter_set_pin_desc">قفل إيقاف الفلتر أو تعديل إعداداته برقم سري من 6 أرقام.</string>
+    <string name="adult_filter_blocked_names_title">الأسماء المحظورة</string>
+    <string name="adult_filter_blocked_names_desc">أسماء أو كلمات مفصولة بفاصلة لإخفائها في كل الـ playlists.</string>
+    <string name="adult_filter_blocked_names_placeholder">مثال: Playboy, Hustler, VIP 18+</string>
+    <string name="adult_filter_save">حفظ</string>
+    <string name="adult_filter_hidden_summary">تم إخفاء %1$s و%2$s</string>
+
+    <plurals name="adult_filter_hidden_categories">
+        <item quantity="zero">0 فئات</item>
+        <item quantity="one">فئة واحدة</item>
+        <item quantity="two">فئتان</item>
+        <item quantity="few">%1$d فئات</item>
+        <item quantity="many">%1$d فئة</item>
+        <item quantity="other">%1$d فئة</item>
+    </plurals>
+    <plurals name="adult_filter_hidden_channels">
+        <item quantity="zero">0 قنوات</item>
+        <item quantity="one">قناة واحدة</item>
+        <item quantity="two">قناتان</item>
+        <item quantity="few">%1$d قنوات</item>
+        <item quantity="many">%1$d قناة</item>
+        <item quantity="other">%1$d قناة</item>
+    </plurals>
 </resources>

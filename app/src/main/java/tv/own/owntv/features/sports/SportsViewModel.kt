@@ -390,7 +390,15 @@ class SportsViewModel(
             val appLanguage = Locale.getDefault().language
             val filter = f ?: WatchFilter.from(c, appLanguage, lists.map { it.first })
             val preferred = c.preferredLanguages(appLanguage).toList()
-            val opts = (s as? ChannelSearch.Found)?.options.orEmpty()
+            val policy = tv.own.owntv.features.adultfilter.AdultFilterHolder.current
+            val opts = (s as? ChannelSearch.Found)?.options.orEmpty().filterNot { opt ->
+                policy.isAdultChannel(
+                    name = opt.channel.name,
+                    streamUrl = opt.channel.streamUrl,
+                    isProviderAdult = opt.channel.isAdult,
+                    sourceId = opt.channel.sourceId,
+                )
+            }
             MatchPageState(
                 match = b.match(m.key) ?: m,
                 summary = b.summaries[m.key],
@@ -570,7 +578,16 @@ class SportsViewModel(
     suspend fun channelsFound(match: Match): List<WatchOption> {
         val c = config.first()
         val options = watchReader.found(match) { SportsMemory.rememberedFor(c, it) } ?: return emptyList()
-        return WatchList.of(options, WatchFilter.from(c, Locale.getDefault().language, liveSources.value)).shown
+        val policy = tv.own.owntv.features.adultfilter.AdultFilterHolder.current
+        val safeOptions = options.filterNot { opt ->
+            policy.isAdultChannel(
+                name = opt.channel.name,
+                streamUrl = opt.channel.streamUrl,
+                isProviderAdult = opt.channel.isAdult,
+                sourceId = opt.channel.sourceId,
+            )
+        }
+        return WatchList.of(safeOptions, WatchFilter.from(c, Locale.getDefault().language, liveSources.value)).shown
     }
 
     companion object {

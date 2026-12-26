@@ -20,8 +20,8 @@ jobs:
       - name: Checkout matching OwnTV_Core
         uses: actions/checkout@v4
         with:
-          repository: ahXN00/OwnTV_Core
-          ref: 0e5002ff86f8952a1a2f2a43dd7179f0af19fd77
+          repository: ali-zahafa/OwnTV_Core
+          ref: c5653c1bca2db568d41894b6e102088707102b25
           path: OwnTV_Core
 
       - name: Set up JDK 21
@@ -61,6 +61,12 @@ jobs:
             echo "No keystore secrets configured — signed with a temporary self-signed key."
           fi
 
+      - name: Run adult filter & feature unit tests
+        working-directory: OwnTV
+        run: |
+          chmod +x ./gradlew
+          ./gradlew -Powntv.corePath=../OwnTV_Core :app:testStandardDebugUnitTest --tests "tv.own.owntv.features.adultfilter.*" --tests "tv.own.owntv.features.privateportal.*" --tests "tv.own.owntv.features.externalplayer.*" --tests "tv.own.owntv.features.home.TrendingRefresherTest" --no-daemon
+
       - name: Build ARM Release APK (R8 shrunk, arm64-v8a + armeabi-v7a)
         working-directory: OwnTV
         run: |
@@ -93,12 +99,17 @@ jobs:
             SIGN_NOTE="Signed with a temporary self-signed key (installable directly; add KEYSTORE_BASE64 / KEYSTORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD secrets for in-place upgrades across future builds)."
           fi
           cat <<EOF > "$RUNNER_TEMP/release-notes.md"
-          R8-shrunk ARM Release APK (arm64-v8a + armeabi-v7a, size: ${APK_SIZE}) built from feat/adult-filter-private-portal.
+          R8-shrunk ARM Release APK (arm64-v8a + armeabi-v7a, minSdk 26, size: ${APK_SIZE}) built from feat/adult-filter-private-portal.
 
           ${SIGN_NOTE}
 
           Includes:
-          - Global Adult Content Filter with 6-digit PIN
+          - Global Adult Content Filter ON by default across all profiles & playlists (optional 6-digit PIN lock)
+          - Persisted provider isAdult flag (Xtream, M3U, Stalker — Room v60)
+          - Whole-word & anchored multilingual/Arabic matcher + exact allowlist + comma-separated blocked names
+          - Enforced across Live, VOD, Series, Search, Favorites, Recent, Home/Watch Next, EPG, Multiview, Sports, Downloads, Deep links & Playback
+          - One-shot purge of pre-existing adult rows on first run + hidden counter in Settings + per-playlist cache
+          - 3-second OK/Enter long-press side menu shortcut (Live channels / Movies / Series, RTL-aware, Back stack)
           - Private Playlist Hub (Xtream, M3U URL, uploaded M3U file, Stalker)
           - External player progress/history sync & auto-next episode
           - Daily Now Trending auto-refresh & manual refresh

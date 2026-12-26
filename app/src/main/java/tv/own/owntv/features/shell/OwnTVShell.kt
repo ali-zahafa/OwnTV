@@ -192,6 +192,7 @@ fun OwnTVShell(
     var trendingSearchActive by remember { mutableStateOf(false) }
     val player = koinInject<OwnTVPlayer>()
     val channelVersions = koinInject<tv.own.owntv.core.live.ChannelVersions>()
+    val categoryDao = koinInject<tv.own.owntv.core.database.dao.CategoryDao>()
     // Docked mini-player size (% of screen width) + position, configurable in Settings and from the
     // mini-player's own controls. Read straight from settings so both entry points stay in sync.
     val settingsRepo = koinInject<tv.own.owntv.core.settings.SettingsRepository>()
@@ -990,28 +991,36 @@ fun OwnTVShell(
             }
             else -> when (val launch = launcherIntegrationRepository.resolveLaunch(pid, deepLink)) {
                 is LauncherLaunch.Movie -> {
-                    onSelectSection(MainSection.MOVIES)
-                    movieVm.play(launch.movie, launch.startPositionMs)
-                    openFullscreen(MainSection.MOVIES)
+                    if (tv.own.owntv.features.adultfilter.AdultFilterHolder.isMovieAllowed(launch.movie, categoryDao)) {
+                        onSelectSection(MainSection.MOVIES)
+                        movieVm.play(launch.movie, launch.startPositionMs)
+                        openFullscreen(MainSection.MOVIES)
+                    }
                     onDeepLinkConsumed()
                 }
                 is LauncherLaunch.Episode -> {
-                    onSelectSection(MainSection.SERIES)
-                    seriesVm.playEpisodeQueue(launch.show, launch.queue, launch.episode, launch.startPositionMs)
-                    openFullscreen(MainSection.SERIES)
+                    if (tv.own.owntv.features.adultfilter.AdultFilterHolder.isSeriesAllowed(launch.show, categoryDao)) {
+                        onSelectSection(MainSection.SERIES)
+                        seriesVm.playEpisodeQueue(launch.show, launch.queue, launch.episode, launch.startPositionMs)
+                        openFullscreen(MainSection.SERIES)
+                    }
                     onDeepLinkConsumed()
                 }
                 is LauncherLaunch.Live -> {
-                    onSelectSection(MainSection.LIVE_TV)
-                    // A launcher tile has no browse rail, so arm the channel's provider context before
-                    // opening the player. A bare ensurePlaying() leaves CH+/CH- with no list to step through.
-                    liveVm.watchFullscreen(launch.channel, emptyList())
-                    openFullscreen(MainSection.LIVE_TV)
+                    if (tv.own.owntv.features.adultfilter.AdultFilterHolder.isChannelAllowed(launch.channel, categoryDao)) {
+                        onSelectSection(MainSection.LIVE_TV)
+                        // A launcher tile has no browse rail, so arm the channel's provider context before
+                        // opening the player. A bare ensurePlaying() leaves CH+/CH- with no list to step through.
+                        liveVm.watchFullscreen(launch.channel, emptyList())
+                        openFullscreen(MainSection.LIVE_TV)
+                    }
                     onDeepLinkConsumed()
                 }
                 is LauncherLaunch.Series -> {
-                    onSelectSection(MainSection.SERIES)
-                    seriesVm.openSeries(launch.show)
+                    if (tv.own.owntv.features.adultfilter.AdultFilterHolder.isSeriesAllowed(launch.show, categoryDao)) {
+                        onSelectSection(MainSection.SERIES)
+                        seriesVm.openSeries(launch.show)
+                    }
                     onDeepLinkConsumed()
                 }
                 null -> {
@@ -2364,6 +2373,43 @@ fun OwnTVShell(
                 )
             }
         }
+    }
+    val activeQuickType = when (if (playerMode == PlayerMode.FULLSCREEN) zapSource else selectedSection) {
+        MainSection.LIVE_TV -> tv.own.owntv.core.model.MediaType.LIVE
+        MainSection.MOVIES -> tv.own.owntv.core.model.MediaType.MOVIE
+        MainSection.SERIES -> tv.own.owntv.core.model.MediaType.SERIES
+        else -> null
+    }
+    androidx.compose.runtime.SideEffect {
+        tv.own.owntv.features.quickmenu.QuickSideMenuController.activeSectionType = activeQuickType
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose {
+            tv.own.owntv.features.quickmenu.QuickSideMenuController.activeSectionType = null
+            tv.own.owntv.features.quickmenu.QuickSideMenuController.close()
+        }
+    }
+    val quickMenuType by tv.own.owntv.features.quickmenu.QuickSideMenuController.openType.collectAsStateWithLifecycle()
+    quickMenuType?.let { type ->
+        tv.own.owntv.features.quickmenu.QuickSideMenuOverlay(
+            mediaType = type,
+            onPickChannel = { ch ->
+                onSelectSection(MainSection.LIVE_TV)
+                liveVm.watchFullscreen(ch, emptyList())
+                openFullscreen(MainSection.LIVE_TV)
+            },
+            onPickMovie = { movie ->
+                onSelectSection(MainSection.MOVIES)
+                movieVm.play(movie, 0L)
+                openFullscreen(MainSection.MOVIES)
+            },
+            onPickSeries = { show ->
+                onSelectSection(MainSection.SERIES)
+                if (playerMode == PlayerMode.FULLSCREEN) exitPlayer()
+                seriesVm.openSeries(show)
+            },
+            onDismiss = { tv.own.owntv.features.quickmenu.QuickSideMenuController.close() },
+        )
     }
     }
 }

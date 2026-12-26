@@ -99,7 +99,16 @@ class SportsPlayback(
     suspend fun channelsFor(match: Match): List<WatchOption> {
         val config = settings.activeSportsConfig.first()
         val options = watchReader.found(match) { SportsMemory.rememberedFor(config, it) } ?: return emptyList()
+        val policy = tv.own.owntv.features.adultfilter.AdultFilterHolder.current
+        val safeOptions = options.filterNot { opt ->
+            policy.isAdultChannel(
+                name = opt.channel.name,
+                streamUrl = opt.channel.streamUrl,
+                isProviderAdult = opt.channel.isAdult,
+                sourceId = opt.channel.sourceId,
+            )
+        }
         val liveSources = activeProfileSources(settings, sourceDao).first().liveSourceIds
-        return WatchList.of(options, WatchFilter.from(config, Locale.getDefault().language, liveSources)).shown
+        return WatchList.of(safeOptions, WatchFilter.from(config, Locale.getDefault().language, liveSources)).shown
     }
 }

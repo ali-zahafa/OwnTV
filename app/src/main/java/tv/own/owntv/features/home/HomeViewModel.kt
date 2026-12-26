@@ -472,23 +472,23 @@ class HomeViewModel(
         }
         val continueMovies = if (!adult.enabled) raw.continueMovies else raw.continueMovies.filter { item ->
             val m = movieDao.getById(item.sourceItemId) ?: return@filter false
-            !adult.isAdultVod(m.name, m.categoryId?.let { categoryDao.getById(it)?.name }, m.plot)
+            !adult.isAdultVod(m.name, m.categoryId?.let { categoryDao.getById(it)?.name }, m.plot, isProviderAdult = m.isAdult, sourceId = m.sourceId)
         }
         val continueSeries = if (!adult.enabled) raw.continueSeries else raw.continueSeries.filter { item ->
             val s = seriesDao.getSeriesById(item.sourceItemId) ?: return@filter false
-            !adult.isAdultVod(s.name, s.categoryId?.let { categoryDao.getById(it)?.name }, s.plot)
+            !adult.isAdultVod(s.name, s.categoryId?.let { categoryDao.getById(it)?.name }, s.plot, isProviderAdult = s.isAdult, sourceId = s.sourceId)
         }
         val recentLive = if (!adult.enabled) raw.recentLive else raw.recentLive.filterNot { ch ->
-            adult.isAdultChannel(ch.name, ch.categoryId?.let { categoryDao.getById(it)?.name }, ch.streamUrl)
+            adult.isAdultChannel(ch.name, ch.categoryId?.let { categoryDao.getById(it)?.name }, ch.streamUrl, isProviderAdult = ch.isAdult, sourceId = ch.sourceId)
         }
         val favoriteLive = if (!adult.enabled) raw.favoriteLive else raw.favoriteLive.filterNot { ch ->
-            adult.isAdultChannel(ch.name, ch.categoryId?.let { categoryDao.getById(it)?.name }, ch.streamUrl)
+            adult.isAdultChannel(ch.name, ch.categoryId?.let { categoryDao.getById(it)?.name }, ch.streamUrl, isProviderAdult = ch.isAdult, sourceId = ch.sourceId)
         }
         val favoriteMovies = if (!adult.enabled) raw.favoriteMovies else raw.favoriteMovies.filterNot { m ->
-            adult.isAdultVod(m.name, m.categoryId?.let { categoryDao.getById(it)?.name }, m.plot)
+            adult.isAdultVod(m.name, m.categoryId?.let { categoryDao.getById(it)?.name }, m.plot, isProviderAdult = m.isAdult, sourceId = m.sourceId)
         }
         val favoriteSeries = if (!adult.enabled) raw.favoriteSeries else raw.favoriteSeries.filterNot { s ->
-            adult.isAdultVod(s.name, s.categoryId?.let { categoryDao.getById(it)?.name }, s.plot)
+            adult.isAdultVod(s.name, s.categoryId?.let { categoryDao.getById(it)?.name }, s.plot, isProviderAdult = s.isAdult, sourceId = s.sourceId)
         }
         _uiState.value = HomeUiState(
             trendingItems = trendingItems,

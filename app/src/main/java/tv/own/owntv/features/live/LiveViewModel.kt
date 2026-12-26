@@ -785,7 +785,7 @@ class LiveViewModel(
                 else paging
                     .filter { ch ->
                         isChannelVisible(ch, cust, hiddenCats, key) &&
-                            !adult.isAdultChannel(ch.name, catNames[ch.categoryId], ch.streamUrl) &&
+                            !adult.isAdultChannel(ch.name, catNames[ch.categoryId], ch.streamUrl, isProviderAdult = ch.isAdult, sourceId = ch.sourceId) &&
                             // Moved-out items leave ONLY their origin folder (they stay in All/search).
                             (movedFrom[CustomizeKeys.channel(ch)]?.let { origin ->
                                 key !is LiveKey.Folder || origin != folderContextKeys.value[key.id]
@@ -1318,7 +1318,10 @@ class LiveViewModel(
      * grid would drift the first time one of them changed.
      */
     fun tuneTile(engine: tv.own.owntv.player.LivePreviewEngine, channel: ChannelEntity, muted: Boolean) {
-        viewModelScope.launch { live.playTile(engine, channel, muted) }
+        viewModelScope.launch {
+            if (!tv.own.owntv.features.adultfilter.AdultFilterHolder.isChannelAllowed(channel, categoryDao)) return@launch
+            live.playTile(engine, channel, muted)
+        }
     }
 
     // The ordered channel list the player zaps within (CH+/CH-, D-pad up/down) and shows in the
@@ -1444,7 +1447,7 @@ class LiveViewModel(
             .filter {
                 CustomizeKeys.channel(it) !in cust.hiddenItems &&
                     (it.categoryId == null || it.categoryId !in hiddenCats) &&
-                    !adult.isAdultChannel(it.name, catNames[it.categoryId], it.streamUrl)
+                    !adult.isAdultChannel(it.name, catNames[it.categoryId], it.streamUrl, isProviderAdult = it.isAdult, sourceId = it.sourceId)
             }
             .map { ch -> cust.itemNames[CustomizeKeys.channel(ch)]?.let { ch.copy(name = it) } ?: ch }
     }
@@ -1461,7 +1464,7 @@ class LiveViewModel(
         }
             .filter {
                 isChannelVisible(it, cs.cust, cs.hiddenCats, key) &&
-                    !adult.isAdultChannel(it.name, catNames[it.categoryId], it.streamUrl)
+                    !adult.isAdultChannel(it.name, catNames[it.categoryId], it.streamUrl, isProviderAdult = it.isAdult, sourceId = it.sourceId)
             }
             .map { ch -> cs.cust.itemNames[CustomizeKeys.channel(ch)]?.let { ch.copy(name = it) } ?: ch }
     }
@@ -1474,7 +1477,7 @@ class LiveViewModel(
         if (adult.isAdultCategory(catNames[categoryId])) return emptyList()
         val ctxKey = folderContextKeys.value[categoryId] ?: ""
         return channelDao.snapshotByCategoryManual(categoryId, pid, ctxKey, sortMode.value == SettingsRepository.SortMode.ALPHA, ZAP_LIST_LIMIT)
-            .filterNot { adult.isAdultChannel(it.name, catNames[it.categoryId], it.streamUrl) }
+            .filterNot { adult.isAdultChannel(it.name, catNames[it.categoryId], it.streamUrl, isProviderAdult = it.isAdult, sourceId = it.sourceId) }
     }
 
     /** [channel]'s own provider category, with the same hide/rename treatment the browsing lists get,
@@ -1498,7 +1501,7 @@ class LiveViewModel(
             .filter {
                 CustomizeKeys.channel(it) !in cust.hiddenItems &&
                     (it.categoryId == null || it.categoryId !in hiddenCats) &&
-                    !adult.isAdultChannel(it.name, catNames[it.categoryId], it.streamUrl)
+                    !adult.isAdultChannel(it.name, catNames[it.categoryId], it.streamUrl, isProviderAdult = it.isAdult, sourceId = it.sourceId)
             }
             .map { ch -> cust.itemNames[CustomizeKeys.channel(ch)]?.let { ch.copy(name = it) } ?: ch }
     }
@@ -1515,7 +1518,7 @@ class LiveViewModel(
             .filter { (ch) ->
                 CustomizeKeys.channel(ch) !in cust.hiddenItems &&
                     (ch.categoryId == null || ch.categoryId !in hiddenCats) &&
-                    !adult.isAdultChannel(ch.name, catNames[ch.categoryId], ch.streamUrl)
+                    !adult.isAdultChannel(ch.name, catNames[ch.categoryId], ch.streamUrl, isProviderAdult = ch.isAdult, sourceId = ch.sourceId)
             }
             .map { e -> cust.itemNames[CustomizeKeys.channel(e.channel)]?.let { e.copy(channel = e.channel.copy(name = it)) } ?: e }
     }
@@ -1535,7 +1538,7 @@ class LiveViewModel(
         viewModelScope.launch {
             tv.own.owntv.features.adultfilter.AdultFilterHolder.policy.collect { policy ->
                 val ch = _previewChannel.value ?: return@collect
-                if (policy.enabled && policy.isAdultChannel(ch.name, liveCategoryNames.value[ch.categoryId], ch.streamUrl)) {
+                if (policy.enabled && policy.isAdultChannel(ch.name, liveCategoryNames.value[ch.categoryId], ch.streamUrl, isProviderAdult = ch.isAdult, sourceId = ch.sourceId)) {
                     stopPreview()
                 }
             }
@@ -1615,17 +1618,20 @@ class LiveViewModel(
      *  provider category is metadata (used by [previewCategoryName]); it must not replace Favorites,
      *  History, All, a custom category, or the provider folder the user is actually browsing. */
     fun watchFullscreen(channel: ChannelEntity, list: List<ChannelEntity>) {
+        val policy = tv.own.owntv.features.adultfilter.AdultFilterHolder.current
+        if (policy.isAdultChannel(channel.name, streamUrl = channel.streamUrl, isProviderAdult = channel.isAdult, sourceId = channel.sourceId)) return
+        val safeList = list.filterNot { policy.isAdultChannel(it.name, streamUrl = it.streamUrl, isProviderAdult = it.isAdult, sourceId = it.sourceId) }
         // Opened with no browse list behind it — the catch-up programme dialog does exactly this. Without
         // a zap list, CH+/CH− and the channel-list button are dead for the rest of the session, so rebuild
         // the channel's own category the way the Guide/Search path does.
-        if (list.none { it.id == channel.id }) {
+        if (safeList.none { it.id == channel.id }) {
             zapList.armFor(channel)
             ensurePlaying(channel)
             return
         }
         val key = _selected.value
         zapList.armFromBrowse(
-            channels = list,
+            channels = safeList,
             title = railItems.value.firstOrNull { it.key == key }?.title,
             // Built-in rails (Favorites / History / All) carry no title — their labels are UI strings.
             // Hand the key out so the overlay can name them properly instead of "All channels".
@@ -1773,7 +1779,7 @@ class LiveViewModel(
                     listOf(currentChannel.sourceId), number,
                 ).filter {
                     isChannelVisible(it, currentCustom, activeHiddenCats) &&
-                        !adult.isAdultChannel(it.name, catNames[it.categoryId], it.streamUrl)
+                        !adult.isAdultChannel(it.name, catNames[it.categoryId], it.streamUrl, isProviderAdult = it.isAdult, sourceId = it.sourceId)
                 }
 
                 if (currentSourceCandidates.isNotEmpty()) {
@@ -1794,7 +1800,7 @@ class LiveViewModel(
                 val fallbackCandidates = channelDao.findByNumber(fallbackSourceIds, number)
                     .filter {
                         isChannelVisible(it, currentCustom, activeHiddenCats) &&
-                            !adult.isAdultChannel(it.name, catNames[it.categoryId], it.streamUrl)
+                            !adult.isAdultChannel(it.name, catNames[it.categoryId], it.streamUrl, isProviderAdult = it.isAdult, sourceId = it.sourceId)
                     }
                 if (fallbackCandidates.isEmpty()) return@withContext ChannelNumberLookupResult.NotFound
 

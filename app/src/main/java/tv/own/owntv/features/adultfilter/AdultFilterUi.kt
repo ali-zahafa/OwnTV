@@ -31,6 +31,12 @@ import kotlinx.coroutines.delay
 import org.koin.compose.koinInject
 import tv.own.owntv.R
 import tv.own.owntv.core.categorylock.PinAttempt
+import tv.own.owntv.core.database.dao.CategoryDao
+import tv.own.owntv.core.database.dao.ChannelDao
+import tv.own.owntv.core.database.dao.SourceDao
+import tv.own.owntv.core.repository.activeProfileSources
+import tv.own.owntv.core.settings.SettingsRepository
+import kotlinx.coroutines.flow.first
 import tv.own.owntv.features.settings.StageFieldRow
 import tv.own.owntv.features.shell.components.RootRow
 import tv.own.owntv.features.shell.components.SettingsSearchEntry
@@ -62,7 +68,7 @@ internal sealed interface AdultFilterStep {
     /** Unlocked management menu when the filter is ON. */
     data object ManageOn : AdultFilterStep
 
-    /** Management menu when a PIN is set and the filter is currently OFF. */
+    /** Management menu when the filter is currently OFF. */
     data object ManageOff : AdultFilterStep
 
     /** Turn off filter action (executed immediately after PIN check). */
@@ -73,6 +79,9 @@ internal sealed interface AdultFilterStep {
 
     /** Custom blocked keyword list dialog. */
     data object Keywords : AdultFilterStep
+
+    /** Free-text comma-separated "Blocked names" dialog. */
+    data object BlockedNamesCsv : AdultFilterStep
 }
 
 @Stable
@@ -83,8 +92,9 @@ internal class AdultFilterUiState {
 
     fun start(state: AdultFilterState) {
         step = when {
-            !state.hasPin -> AdultFilterStep.CreatePin(isChange = false)
-            state.enabled -> AdultFilterStep.VerifyPin(AdultFilterStep.ManageOn)
+            // Default ON with no PIN yet: allow managing immediately and optionally setting a 6-digit PIN.
+            state.enabled && !state.hasPin -> AdultFilterStep.ManageOn
+            state.enabled && state.hasPin -> AdultFilterStep.VerifyPin(AdultFilterStep.ManageOn)
             else -> AdultFilterStep.ManageOff
         }
     }
@@ -96,22 +106,49 @@ internal fun rememberAdultFilterUiState(): AdultFilterUiState = remember { Adult
 /**
  * Settings › App › Adult content filter row.
  *
- * First tap (no PIN yet): prompts the user to create and confirm a 6-digit PIN inside the app,
- * then turns the filter ON globally across all playlists and profiles.
- * Subsequent taps while ON: require the 6-digit PIN before turning off or changing any rule.
+ * ON by default across every profile and playlist (even before a 6-digit PIN is created).
+ * Once a 6-digit PIN is configured, disabling the filter or editing blocked names requires the PIN.
+ * Displays a live counter of hidden categories and channels for the active playlist(s).
  */
 @Composable
 internal fun adultFilterRootRows(
     uiState: AdultFilterUiState,
     store: AdultFilterStore = koinInject(),
+    settings: SettingsRepository = koinInject(),
+    sourceDao: SourceDao = koinInject(),
+    categoryDao: CategoryDao = koinInject(),
+    channelDao: ChannelDao = koinInject(),
     onOpen: () -> Unit,
 ): List<RootRow> {
     val filterState by store.state.collectAsStateWithLifecycle()
+    var hiddenStats by remember { mutableStateOf(HiddenAdultStats()) }
+    LaunchedEffect(filterState.enabled, filterState.filterTitles, filterState.customKeywords) {
+        if (!filterState.enabled) {
+            hiddenStats = HiddenAdultStats()
+        } else {
+            runCatching {
+                val active = activeProfileSources(settings, sourceDao).first()
+                AdultFilterStore.countHiddenForSources(
+                    policy = filterState.policy,
+                    sourceIds = active.liveSourceIds,
+                    categoryDao = categoryDao,
+                    channelDao = channelDao,
+                )
+            }.onSuccess { hiddenStats = it }
+        }
+    }
     val chipText = when {
         filterState.enabled && filterState.customKeywords.isNotEmpty() ->
             "${stringResource(R.string.common_on)} · ${filterState.customKeywords.size}"
         filterState.enabled -> stringResource(R.string.common_on)
         else -> stringResource(R.string.common_off)
+    }
+    val descText = if (filterState.enabled && (hiddenStats.categories > 0 || hiddenStats.channels > 0)) {
+        val catsText = pluralStringResource(R.plurals.adult_filter_hidden_categories, hiddenStats.categories, hiddenStats.categories)
+        val chsText = pluralStringResource(R.plurals.adult_filter_hidden_channels, hiddenStats.channels, hiddenStats.channels)
+        stringResource(R.string.adult_filter_hidden_summary, catsText, chsText)
+    } else {
+        stringResource(R.string.adult_filter_description)
     }
     return listOf(
         RootRow(
@@ -119,7 +156,7 @@ internal fun adultFilterRootRows(
             TileTone.SECONDARY,
             OwnTVIcon.LOCK,
             title = stringResource(R.string.adult_filter_title),
-            desc = stringResource(R.string.adult_filter_description),
+            desc = descText,
             chip = chipText,
             chipTone = if (filterState.enabled) TileTone.PRIMARY else TileTone.SECONDARY,
             focus = uiState.rowFocus,
@@ -154,10 +191,31 @@ internal fun adultFilterSearchEntries(
 internal fun AdultFilterDialogHost(
     uiState: AdultFilterUiState,
     store: AdultFilterStore = koinInject(),
+    settings: SettingsRepository = koinInject(),
+    sourceDao: SourceDao = koinInject(),
+    categoryDao: CategoryDao = koinInject(),
+    channelDao: ChannelDao = koinInject(),
 ) {
     val step = uiState.step ?: return
     val filterState by store.state.collectAsStateWithLifecycle()
     val close = { uiState.step = null }
+
+    var hiddenStats by remember { mutableStateOf(HiddenAdultStats()) }
+    LaunchedEffect(step, filterState.enabled, filterState.filterTitles, filterState.customKeywords) {
+        if (!filterState.enabled) {
+            hiddenStats = HiddenAdultStats()
+        } else {
+            runCatching {
+                val active = activeProfileSources(settings, sourceDao).first()
+                AdultFilterStore.countHiddenForSources(
+                    policy = filterState.policy,
+                    sourceIds = active.liveSourceIds,
+                    categoryDao = categoryDao,
+                    channelDao = channelDao,
+                )
+            }.onSuccess { hiddenStats = it }
+        }
+    }
 
     when (step) {
         is AdultFilterStep.CreatePin -> key("adult_create_${step.isChange}") {
@@ -185,7 +243,7 @@ internal fun AdultFilterDialogHost(
                             uiState.step = if (filterState.enabled) AdultFilterStep.ManageOn else AdultFilterStep.ManageOff
                         } else {
                             store.enableWithNewPin(entered)
-                            close()
+                            uiState.step = AdultFilterStep.ManageOn
                         }
                     } else {
                         uiState.step = step.copy(mismatch = true)
@@ -206,7 +264,7 @@ internal fun AdultFilterDialogHost(
                         }
                         AdultFilterStep.RemovePinAction -> {
                             store.removePin()
-                            close()
+                            uiState.step = if (filterState.enabled) AdultFilterStep.ManageOn else AdultFilterStep.ManageOff
                         }
                         else -> uiState.step = step.then
                     }
@@ -222,49 +280,79 @@ internal fun AdultFilterDialogHost(
 
         AdultFilterStep.RemovePinAction -> LaunchedEffect(Unit) {
             store.removePin()
-            close()
+            uiState.step = if (filterState.enabled) AdultFilterStep.ManageOn else AdultFilterStep.ManageOff
         }
 
-        AdultFilterStep.ManageOn -> StagePopup(
-            onDismiss = close,
-            title = stringResource(R.string.adult_filter_title),
-            body = stringResource(R.string.adult_filter_manage_on_body),
-            width = 860.mpx,
-            buttons = {
-                StageButton(stringResource(R.string.adult_filter_done), onClick = close, height = 56.mpx, textSize = 19)
-                StageButton(
-                    stringResource(R.string.adult_filter_turn_off),
-                    onClick = { store.disable(); close() },
-                    height = 56.mpx,
-                    textSize = 19,
-                )
-            },
-        ) {
-            val kwCount = filterState.customKeywords.size
-            val kwDesc = if (kwCount == 0) {
-                stringResource(R.string.adult_filter_keywords_desc)
-            } else {
-                pluralStringResource(R.plurals.adult_filter_keywords_count, kwCount, kwCount)
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(10.mpx)) {
-                AdultOptionRow(
-                    title = stringResource(R.string.adult_filter_filter_titles),
-                    desc = stringResource(R.string.adult_filter_filter_titles_desc),
-                    chip = stringResource(if (filterState.filterTitles) R.string.common_on else R.string.common_off),
-                    onClick = { store.setFilterTitles(!filterState.filterTitles) },
-                )
-                AdultOptionRow(
-                    title = stringResource(R.string.adult_filter_keywords_title),
-                    desc = kwDesc,
-                    chip = kwCount.toString(),
-                    onClick = { uiState.step = AdultFilterStep.Keywords },
-                )
-                AdultOptionRow(
-                    title = stringResource(R.string.adult_filter_change_pin),
-                    desc = stringResource(R.string.adult_filter_pin_label),
-                    chip = "••••••",
-                    onClick = { uiState.step = AdultFilterStep.CreatePin(isChange = true) },
-                )
+        AdultFilterStep.ManageOn -> {
+            val catsText = pluralStringResource(R.plurals.adult_filter_hidden_categories, hiddenStats.categories, hiddenStats.categories)
+            val chsText = pluralStringResource(R.plurals.adult_filter_hidden_channels, hiddenStats.channels, hiddenStats.channels)
+            val body = "${stringResource(R.string.adult_filter_manage_on_body)}\n${stringResource(R.string.adult_filter_hidden_summary, catsText, chsText)}"
+            StagePopup(
+                onDismiss = close,
+                title = stringResource(R.string.adult_filter_title),
+                body = body,
+                width = 860.mpx,
+                buttons = {
+                    StageButton(stringResource(R.string.adult_filter_done), onClick = close, height = 56.mpx, textSize = 19)
+                    StageButton(
+                        stringResource(R.string.adult_filter_turn_off),
+                        onClick = { store.disable(); close() },
+                        height = 56.mpx,
+                        textSize = 19,
+                    )
+                },
+            ) {
+                val kwCount = filterState.customKeywords.size
+                val kwDesc = if (kwCount == 0) {
+                    stringResource(R.string.adult_filter_keywords_desc)
+                } else {
+                    pluralStringResource(R.plurals.adult_filter_keywords_count, kwCount, kwCount)
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(10.mpx)) {
+                    AdultOptionRow(
+                        title = stringResource(R.string.adult_filter_filter_titles),
+                        desc = stringResource(R.string.adult_filter_filter_titles_desc),
+                        chip = stringResource(if (filterState.filterTitles) R.string.common_on else R.string.common_off),
+                        onClick = { store.setFilterTitles(!filterState.filterTitles) },
+                    )
+                    AdultOptionRow(
+                        title = stringResource(R.string.adult_filter_blocked_names_title),
+                        desc = if (filterState.blockedNamesCsv.isBlank()) {
+                            stringResource(R.string.adult_filter_blocked_names_desc)
+                        } else {
+                            filterState.blockedNamesCsv
+                        },
+                        chip = kwCount.toString(),
+                        onClick = { uiState.step = AdultFilterStep.BlockedNamesCsv },
+                    )
+                    AdultOptionRow(
+                        title = stringResource(R.string.adult_filter_keywords_title),
+                        desc = kwDesc,
+                        chip = kwCount.toString(),
+                        onClick = { uiState.step = AdultFilterStep.Keywords },
+                    )
+                    if (filterState.hasPin) {
+                        AdultOptionRow(
+                            title = stringResource(R.string.adult_filter_change_pin),
+                            desc = stringResource(R.string.adult_filter_pin_label),
+                            chip = "••••••",
+                            onClick = { uiState.step = AdultFilterStep.CreatePin(isChange = true) },
+                        )
+                        AdultOptionRow(
+                            title = stringResource(R.string.adult_filter_remove_pin),
+                            desc = stringResource(R.string.adult_filter_set_pin_desc),
+                            chip = null,
+                            onClick = { store.removePin() },
+                        )
+                    } else {
+                        AdultOptionRow(
+                            title = stringResource(R.string.adult_filter_set_pin),
+                            desc = stringResource(R.string.adult_filter_set_pin_desc),
+                            chip = stringResource(R.string.common_off),
+                            onClick = { uiState.step = AdultFilterStep.CreatePin(isChange = false) },
+                        )
+                    }
+                }
             }
         }
 
@@ -284,27 +372,56 @@ internal fun AdultFilterDialogHost(
                 )
             },
         ) {
+            val gate: (AdultFilterStep) -> Unit = { target ->
+                uiState.step = if (filterState.hasPin) AdultFilterStep.VerifyPin(target) else target
+            }
             Column(verticalArrangement = Arrangement.spacedBy(10.mpx)) {
+                AdultOptionRow(
+                    title = stringResource(R.string.adult_filter_blocked_names_title),
+                    desc = stringResource(R.string.adult_filter_blocked_names_desc),
+                    chip = filterState.customKeywords.size.toString(),
+                    onClick = { gate(AdultFilterStep.BlockedNamesCsv) },
+                )
                 AdultOptionRow(
                     title = stringResource(R.string.adult_filter_keywords_title),
                     desc = stringResource(R.string.adult_filter_keywords_desc),
                     chip = filterState.customKeywords.size.toString(),
-                    onClick = { uiState.step = AdultFilterStep.VerifyPin(AdultFilterStep.Keywords) },
+                    onClick = { gate(AdultFilterStep.Keywords) },
                 )
-                AdultOptionRow(
-                    title = stringResource(R.string.adult_filter_change_pin),
-                    desc = stringResource(R.string.adult_filter_pin_label),
-                    chip = "••••••",
-                    onClick = { uiState.step = AdultFilterStep.VerifyPin(AdultFilterStep.CreatePin(isChange = true)) },
-                )
-                AdultOptionRow(
-                    title = stringResource(R.string.adult_filter_remove_pin),
-                    desc = stringResource(R.string.adult_filter_description),
-                    chip = null,
-                    onClick = { uiState.step = AdultFilterStep.VerifyPin(AdultFilterStep.RemovePinAction) },
-                )
+                if (filterState.hasPin) {
+                    AdultOptionRow(
+                        title = stringResource(R.string.adult_filter_change_pin),
+                        desc = stringResource(R.string.adult_filter_pin_label),
+                        chip = "••••••",
+                        onClick = { gate(AdultFilterStep.CreatePin(isChange = true)) },
+                    )
+                    AdultOptionRow(
+                        title = stringResource(R.string.adult_filter_remove_pin),
+                        desc = stringResource(R.string.adult_filter_set_pin_desc),
+                        chip = null,
+                        onClick = { gate(AdultFilterStep.RemovePinAction) },
+                    )
+                } else {
+                    AdultOptionRow(
+                        title = stringResource(R.string.adult_filter_set_pin),
+                        desc = stringResource(R.string.adult_filter_set_pin_desc),
+                        chip = stringResource(R.string.common_off),
+                        onClick = { uiState.step = AdultFilterStep.CreatePin(isChange = false) },
+                    )
+                }
             }
         }
+
+        AdultFilterStep.BlockedNamesCsv -> AdultFilterBlockedNamesDialog(
+            initialCsv = filterState.blockedNamesCsv,
+            onSave = { csv ->
+                store.setBlockedNamesCsv(csv)
+                uiState.step = if (filterState.enabled) AdultFilterStep.ManageOn else AdultFilterStep.ManageOff
+            },
+            onBack = {
+                uiState.step = if (filterState.enabled) AdultFilterStep.ManageOn else AdultFilterStep.ManageOff
+            },
+        )
 
         AdultFilterStep.Keywords -> AdultFilterKeywordsDialog(
             keywords = filterState.customKeywords.sorted(),
@@ -338,6 +455,43 @@ private fun AdultOptionRow(
             onClick = onClick,
             height = 48.mpx,
             textSize = 17,
+        )
+    }
+}
+
+@Composable
+private fun AdultFilterBlockedNamesDialog(
+    initialCsv: String,
+    onSave: (String) -> Unit,
+    onBack: () -> Unit,
+) {
+    var csv by remember(initialCsv) { mutableStateOf(initialCsv) }
+    val fieldFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { fieldFocus.requestFocus() } }
+    StagePopup(
+        onDismiss = onBack,
+        title = stringResource(R.string.adult_filter_blocked_names_title),
+        body = stringResource(R.string.adult_filter_blocked_names_desc),
+        width = 860.mpx,
+        buttons = {
+            StageButton(stringResource(R.string.common_cancel), onClick = onBack, height = 56.mpx, textSize = 19)
+            StageButton(
+                stringResource(R.string.adult_filter_save),
+                onClick = { onSave(csv) },
+                height = 56.mpx,
+                textSize = 19,
+                tinted = true,
+            )
+        },
+    ) {
+        StageFieldRow(
+            icon = OwnTVIcon.SEARCH,
+            label = stringResource(R.string.adult_filter_blocked_names_title),
+            value = csv,
+            onValueChange = { csv = it },
+            modifier = Modifier.fillMaxWidth().focusRequester(fieldFocus),
+            placeholder = stringResource(R.string.adult_filter_blocked_names_placeholder),
+            onDone = { onSave(csv) },
         )
     }
 }
@@ -385,9 +539,6 @@ private fun AdultFilterPinVerifyDialog(
     }
 }
 
-/**
- * TV-remote-friendly dialog requiring an EXACT 6-digit numeric PIN.
- */
 @Composable
 private fun SixDigitPinDialog(
     title: String,

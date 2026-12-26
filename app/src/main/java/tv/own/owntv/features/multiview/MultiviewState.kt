@@ -142,6 +142,13 @@ class MultiviewState(
      */
     fun fill(tile: Int, channel: ChannelEntity) {
         if (tile !in tiles.indices) return
+        if (tv.own.owntv.features.adultfilter.AdultFilterHolder.current.isAdultChannel(
+                name = channel.name,
+                streamUrl = channel.streamUrl,
+                isProviderAdult = channel.isAdult,
+                sourceId = channel.sourceId,
+            )
+        ) return
         releaseClaim(tile)
         val source = live.sourceOf(channel)
         when (val grant = connectionBudget(source, registry.openOn(channel.sourceId), StreamPurpose.WATCHING)) {

@@ -110,7 +110,7 @@ class DownloadsViewModel(
             val catName = movie.categoryId?.let { categoryDao.getById(it)?.name }
             CustomizeKeys.movie(movie) in custMovie.hiddenItems || custMovie.sealsItemIn(movie.categoryId) ||
                 (isKidsProfile && AdultCategoryClassifier.isAdult(catName)) ||
-                adultPolicy.isAdultVod(movie.name, catName, movie.plot)
+                adultPolicy.isAdultVod(movie.name, catName, movie.plot, isProviderAdult = movie.isAdult, sourceId = movie.sourceId)
         } ?: (isKidsProfile || adultPolicy.enabled || custMovie.sealsItem(ItemCategory.Unresolved, anySealed))
         MediaType.EPISODE -> seriesDao.getEpisodeById(d.itemId)
             ?.let { ep -> seriesDao.getSeriesById(ep.seriesId) }
@@ -118,7 +118,7 @@ class DownloadsViewModel(
                 val catName = series.categoryId?.let { categoryDao.getById(it)?.name }
                 CustomizeKeys.series(series) in custSeries.hiddenItems || custSeries.sealsItemIn(series.categoryId) ||
                     (isKidsProfile && AdultCategoryClassifier.isAdult(catName)) ||
-                    adultPolicy.isAdultVod(series.name, catName, series.plot)
+                    adultPolicy.isAdultVod(series.name, catName, series.plot, isProviderAdult = series.isAdult, sourceId = series.sourceId)
             } ?: (isKidsProfile || adultPolicy.enabled || custSeries.sealsItem(ItemCategory.Unresolved, anySealed))
         else -> false
     }

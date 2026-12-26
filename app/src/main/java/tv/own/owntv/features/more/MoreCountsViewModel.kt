@@ -174,7 +174,7 @@ class MoreCountsViewModel(
         val categoryDao = org.koin.core.context.GlobalContext.get().get<tv.own.owntv.core.database.dao.CategoryDao>()
         val live = channelDao.snapshotFavoritesManual(c.profileId, key, ids(c, MediaType.LIVE), LIST_LIMIT)
             .filterNot { sealed.holds(MediaType.LIVE, it.categoryId) }
-            .filterNot { adult.enabled && adult.isAdultChannel(it.name, it.categoryId?.let { id -> categoryDao.getById(id)?.name }, it.streamUrl) }
+            .filterNot { adult.enabled && adult.isAdultChannel(it.name, it.categoryId?.let { id -> categoryDao.getById(id)?.name }, it.streamUrl, isProviderAdult = it.isAdult, sourceId = it.sourceId) }
         val now = System.currentTimeMillis()
         val onNow = if (live.isEmpty()) emptyMap() else guide.onNow(
             channels = live,
@@ -189,10 +189,10 @@ class MoreCountsViewModel(
             onNow = onNow,
             movies = movieDao.snapshotFavoritesManual(c.profileId, key, ids(c, MediaType.MOVIE), LIST_LIMIT)
                 .filterNot { sealed.holds(MediaType.MOVIE, it.categoryId) }
-                .filterNot { adult.enabled && adult.isAdultVod(it.name, it.categoryId?.let { id -> categoryDao.getById(id)?.name }, it.plot) },
+                .filterNot { adult.enabled && adult.isAdultVod(it.name, it.categoryId?.let { id -> categoryDao.getById(id)?.name }, it.plot, isProviderAdult = it.isAdult, sourceId = it.sourceId) },
             series = seriesDao.snapshotFavoritesManual(c.profileId, key, ids(c, MediaType.SERIES), LIST_LIMIT)
                 .filterNot { sealed.holds(MediaType.SERIES, it.categoryId) }
-                .filterNot { adult.enabled && adult.isAdultVod(it.name, it.categoryId?.let { id -> categoryDao.getById(id)?.name }, it.plot) },
+                .filterNot { adult.enabled && adult.isAdultVod(it.name, it.categoryId?.let { id -> categoryDao.getById(id)?.name }, it.plot, isProviderAdult = it.isAdult, sourceId = it.sourceId) },
             now = now,
         )
     }
@@ -208,7 +208,7 @@ class MoreCountsViewModel(
         fun watched(type: MediaType) = suspend { historyDao.getForProfileType(pid, type).associate { it.itemId to it.watchedAt } }
         val live = channelDao.recentlyWatchedWithTimestampFiltered(pid, ids(c, MediaType.LIVE), LIST_LIMIT).first()
             .filterNot { sealed.holds(MediaType.LIVE, it.channel.categoryId) }
-            .filterNot { adult.enabled && adult.isAdultChannel(it.channel.name, it.channel.categoryId?.let { id -> categoryDao.getById(id)?.name }, it.channel.streamUrl) }
+            .filterNot { adult.enabled && adult.isAdultChannel(it.channel.name, it.channel.categoryId?.let { id -> categoryDao.getById(id)?.name }, it.channel.streamUrl, isProviderAdult = it.channel.isAdult, sourceId = it.channel.sourceId) }
             .map {
             HistoryEntry(MediaType.LIVE, it.channel.id, it.channel.name, null, it.channel, null, null, it.watchedAt, 0L, 0L)
         }
@@ -216,7 +216,7 @@ class MoreCountsViewModel(
         val movieProgress = progressDao.getForProfileType(pid, MediaType.MOVIE).associateBy { it.itemId }
         val movies = movieDao.recentlyWatchedSnapshot(pid, ids(c, MediaType.MOVIE), LIST_LIMIT)
             .filterNot { sealed.holds(MediaType.MOVIE, it.categoryId) }
-            .filterNot { adult.enabled && adult.isAdultVod(it.name, it.categoryId?.let { id -> categoryDao.getById(id)?.name }, it.plot) }
+            .filterNot { adult.enabled && adult.isAdultVod(it.name, it.categoryId?.let { id -> categoryDao.getById(id)?.name }, it.plot, isProviderAdult = it.isAdult, sourceId = it.sourceId) }
             .map { m ->
             val p = movieProgress[m.id]
             HistoryEntry(
@@ -227,7 +227,7 @@ class MoreCountsViewModel(
         val seriesAt = watched(MediaType.SERIES)()
         val series = seriesDao.recentlyWatchedSnapshot(pid, ids(c, MediaType.SERIES), LIST_LIMIT)
             .filterNot { sealed.holds(MediaType.SERIES, it.categoryId) }
-            .filterNot { adult.enabled && adult.isAdultVod(it.name, it.categoryId?.let { id -> categoryDao.getById(id)?.name }, it.plot) }
+            .filterNot { adult.enabled && adult.isAdultVod(it.name, it.categoryId?.let { id -> categoryDao.getById(id)?.name }, it.plot, isProviderAdult = it.isAdult, sourceId = it.sourceId) }
             .map { s ->
             val episode = progressDao.lastWatchedEpisodeId(pid, s.id)?.let { seriesDao.getEpisodeById(it) }
             val p = episode?.let { progressDao.get(pid, MediaType.EPISODE, it.id) }

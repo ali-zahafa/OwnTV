@@ -495,7 +495,7 @@ class MovieViewModel(
                 else paging.filter { m ->
                     CustomizeKeys.movie(m) !in cust.hiddenItems && !cust.seals(args.key) && !cust.sealsItemIn(m.categoryId) &&
                         (m.categoryId == null || m.categoryId !in cs.hiddenCats) &&
-                        !adult.isAdultVod(m.name, catNames[m.categoryId], m.plot) &&
+                        !adult.isAdultVod(m.name, catNames[m.categoryId], m.plot, isProviderAdult = m.isAdult, sourceId = m.sourceId) &&
                         // Moved-out items leave ONLY their origin folder (they stay in All/search).
                         (movedFrom[CustomizeKeys.movie(m)]?.let { origin ->
                             args.key !is LiveKey.Folder || origin != folderContextKeys.value[args.key.id]

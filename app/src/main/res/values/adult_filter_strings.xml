@@ -37,4 +37,21 @@
         <item quantity="one">%1$d custom keyword</item>
         <item quantity="other">%1$d custom keywords</item>
     </plurals>
+
+    <string name="adult_filter_set_pin">Set 6-digit PIN lock</string>
+    <string name="adult_filter_set_pin_desc">Lock turning off or editing this filter with a 6-digit PIN.</string>
+    <string name="adult_filter_blocked_names_title">Blocked names</string>
+    <string name="adult_filter_blocked_names_desc">Comma-separated names or words to hide across all playlists.</string>
+    <string name="adult_filter_blocked_names_placeholder">e.g. Playboy, Hustler, VIP 18+</string>
+    <string name="adult_filter_save">Save</string>
+    <string name="adult_filter_hidden_summary">%1$s · %2$s hidden</string>
+
+    <plurals name="adult_filter_hidden_categories">
+        <item quantity="one">%1$d category</item>
+        <item quantity="other">%1$d categories</item>
+    </plurals>
+    <plurals name="adult_filter_hidden_channels">
+        <item quantity="one">%1$d channel</item>
+        <item quantity="other">%1$d channels</item>
+    </plurals>
 </resources>

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="quick_menu_live_title">قائمة القنوات</string>
+    <string name="quick_menu_movies_title">قائمة الأفلام</string>
+    <string name="quick_menu_series_title">قائمة المسلسلات</string>
+    <string name="quick_menu_hint">يمين/شمال: القائمة الفرعية · رجوع: للخروج</string>
+    <string name="quick_menu_loading">جاري التحميل…</string>
+    <string name="quick_menu_empty">لا توجد عناصر</string>
+</resources>

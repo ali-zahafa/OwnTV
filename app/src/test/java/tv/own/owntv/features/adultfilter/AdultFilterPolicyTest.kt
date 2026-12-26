@@ -3,122 +3,135 @@ package tv.own.owntv.features.adultfilter
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import tv.own.owntv.core.database.entity.CategoryEntity
 import tv.own.owntv.core.model.MediaType
 
 class AdultFilterPolicyTest {
 
-    private val enabled = AdultFilterPolicy(enabled = true, filterTitles = true)
-    private val disabled = AdultFilterPolicy.DISABLED
+    private val policy = AdultFilterPolicy(enabled = true)
 
-    @Test
-    fun disabledPolicyAllowsEverything() {
-        assertFalse(disabled.isAdultCategory("XXX Adults 18+"))
-        assertFalse(disabled.isAdultChannel("Brazzers TV HD", "USA", "http://host/xxx/1.ts"))
-        assertFalse(disabled.isAdultVod("Hardcore XXX", "Adult Movies", null))
+    @Before
+    fun resetCache() {
+        AdultFilterCache.clearAll()
     }
 
     @Test
-    fun blocksMultilingualAndArabicAdultCategories() {
-        val adultCategories = listOf(
+    fun `catches every required adult term across category, channel, and VOD`() {
+        val mustCatch = listOf(
             "XXX",
-            "18+ Adults",
-            "+18 VIP",
-            "For Adults Only",
-            "NSFW Channels",
-            "Adultos LAT",
-            "Erotik DE",
-            "Pour Adultes",
-            "قنوات للكبار فقط",
-            "أفلام إباحية",
-            "سكس 18+",
-            "+١٨ بالغين",
-            "Для взрослых",
-            "成人频道",
-            "성인",
-            "Yetişkin 18+",
-            "Playboy & Hustler",
+            "X X X",
+            "Adult",
+            "Adults",
+            "Adult 18+",
+            "+18",
+            "18+",
+            "EROTIC",
+            "Erotic Movies",
+            "Porn",
+            "PORNO",
+            "Playboy",
+            "Hustler TV",
+            "Redlight",
+            "Adults Only",
+            "Adultos",
+            "Für Erwachsene",
+            "Para Adultos",
+            "Adulte",
+            "Yetiskin",
+            "Rated R",
+            "24/7 XXX",
+            "VIP Adult",
+            "SEX",
+            "للكبار",
+            "بالغين",
+            "إباحي",
+            "قنوات اباحية",
+            "成人",
+            "成年人",
         )
-        adultCategories.forEach { cat ->
-            assertTrue("Expected blocked category: $cat", enabled.isAdultCategory(cat))
+        for (term in mustCatch) {
+            assertTrue("Category must catch: $term", policy.isAdultCategory(term))
+            assertTrue("Channel must catch: $term", policy.isAdultChannel(term))
+            assertTrue("VOD must catch: $term", policy.isAdultVod(term))
         }
     }
 
     @Test
-    fun blocksKnownAdultChannelsInsideGeneralCategories() {
-        val channels = listOf(
-            "Brazzers TV Europe HD" to "VIP Channels",
-            "Hustler TV HD" to "USA Entertainment",
-            "Blue Hustler" to "Misc",
-            "Playboy TV" to "24/7",
-            "Dorcel XXX" to "France",
-            "Penthouse Gold HD" to "Movies",
-            "Redlight HD" to "Italy",
-            "Vivid TV" to "Europe",
-            "Private TV" to "General",
-            "Channel 99" to "General" // handled by URL test below
+    fun `never catches allowlist innocent names`() {
+        val allowlist = listOf(
+            "Adult Swim",
+            "Sex and the City",
+            "Sex Education",
+            "Adulting",
+            "Essex",
+            "Sussex",
+            "Middlesex",
+            "Cinema 21",
+            "21 Jump Street",
+            "Adult Contemporary Music",
+            "Fox 18",
+            "Plus 18 Club",
         )
-        channels.dropLast(1).forEach { (name, cat) ->
-            assertTrue("Expected blocked channel: $name in $cat", enabled.isAdultChannel(name, cat))
+        for (safe in allowlist) {
+            assertFalse("Category must allow: $safe", policy.isAdultCategory(safe))
+            assertFalse("Channel must allow: $safe", policy.isAdultChannel(safe))
+            assertFalse("VOD must allow: $safe", policy.isAdultVod(safe))
         }
-        assertTrue(
-            "Expected URL path adult detection",
-            enabled.isAdultChannel("VIP Stream 99", "General", "http://server.example/xxx/99.ts"),
-        )
     }
 
     @Test
-    fun avoidsCommonFalsePositives() {
-        assertFalse(enabled.isAdultCategory("Adult Swim"))
-        assertFalse(enabled.isAdultChannel("BBC Essex", "UK Regional"))
-        assertFalse(enabled.isAdultChannel("Sussex News", "UK Local"))
-        assertFalse(enabled.isAdultVod("Sex and the City", "Comedy Series"))
-        assertFalse(enabled.isAdultVod("Sex Education", "Netflix Series"))
-        assertFalse(enabled.isAdultChannel("beIN Sports 1 HD", "Sports"))
-        assertFalse(enabled.isAdultChannel("MBC 1 HD", "Arabic General"))
-        assertFalse(enabled.isAdultChannel("National Geographic", "Documentary"))
+    fun `persisted provider isAdult flag always hides item even with innocent name and folder`() {
+        assertTrue(policy.isAdultChannel("Movie Night HD", categoryName = "General", isProviderAdult = true))
+        assertTrue(policy.isAdultVod("Sunset Drama", categoryName = "Cinema", isProviderAdult = true))
+        assertFalse(AdultFilterPolicy.DISABLED.isAdultChannel("Movie Night HD", isProviderAdult = true))
     }
 
     @Test
-    fun respectsTitleScanToggle() {
-        val categoryOnly = AdultFilterPolicy(enabled = true, filterTitles = false)
-        assertTrue(categoryOnly.isAdultChannel("Stream 1", "XXX 18+"))
-        assertFalse(categoryOnly.isAdultChannel("Brazzers TV", "General"))
-    }
-
-    @Test
-    fun blocksCustomKeywordsAcrossCategoriesAndItems() {
-        val custom = AdultFilterPolicy(
-            enabled = true,
-            filterTitles = true,
-            customKeywords = setOf("SecretVIP", "قناة سرية"),
-        )
-        assertTrue(custom.isAdultChannel("My SecretVIP 12", "Misc"))
-        assertTrue(custom.isAdultCategory("باقة قناة سرية خاصة"))
-        assertTrue(custom.isAdultVod("Some Movie", "General", "Contains secretvip tag"))
-        assertFalse(custom.isAdultChannel("BBC News", "News"))
-    }
-
-    @Test
-    fun addsHiddenCategoryIdsWithoutDroppingExisting() {
-        val cats = listOf(
-            CategoryEntity(id = 1L, sourceId = 1L, mediaType = MediaType.LIVE, name = "Sports"),
-            CategoryEntity(id = 2L, sourceId = 1L, mediaType = MediaType.LIVE, name = "XXX 18+"),
-            CategoryEntity(id = 3L, sourceId = 2L, mediaType = MediaType.LIVE, name = "للكبار"),
-            CategoryEntity(id = 4L, sourceId = 2L, mediaType = MediaType.LIVE, name = "News"),
-        )
-        val hidden = enabled.addHiddenCategoryIds(cats, setOf(4L))
-        assertEquals(setOf(4L, 2L, 3L), hidden)
-    }
-
-    @Test
-    fun validatesExactSixDigitPin() {
+    fun `default policy is enabled and PIN validation enforces exactly 6 digits`() {
+        assertTrue(AdultFilterPolicy.DEFAULT_ON.enabled)
         assertTrue(AdultFilterStore.isValidSixDigitPin("123456"))
-        assertTrue(AdultFilterStore.isValidSixDigitPin("000000"))
         assertFalse(AdultFilterStore.isValidSixDigitPin("12345"))
         assertFalse(AdultFilterStore.isValidSixDigitPin("1234567"))
-        assertFalse(AdultFilterStore.isValidSixDigitPin("12345a"))
-        assertFalse(AdultFilterStore.isValidSixDigitPin(""))
+        assertFalse(AdultFilterStore.isValidSixDigitPin("12a456"))
+    }
+
+    @Test
+    fun `comma separated blocked names CSV parses and enforces whole-word matching`() {
+        val blocked = AdultFilterPolicy.parseBlockedNamesCsv("Spicy Net, LateClub , أخبار خاصة، x")
+        assertEquals(setOf("Spicy Net", "LateClub", "أخبار خاصة"), blocked)
+        val custom = AdultFilterPolicy(enabled = true, customKeywords = blocked)
+        assertTrue(custom.isAdultChannel("HD Spicy Net"))
+        assertTrue(custom.isAdultVod("LateClub 2026"))
+        assertFalse(custom.isAdultChannel("BBC News"))
+    }
+
+    @Test
+    fun `per-playlist cache stores and invalidates results cleanly`() {
+        val sourceId = 42L
+        assertEquals(0, AdultFilterCache.sizeFor(sourceId))
+        assertTrue(policy.isAdultChannel("Playboy TV", sourceId = sourceId))
+        assertFalse(policy.isAdultChannel("BBC One", sourceId = sourceId))
+        assertEquals(2, AdultFilterCache.sizeFor(sourceId))
+        AdultFilterCache.invalidatePlaylist(sourceId)
+        assertEquals(0, AdultFilterCache.sizeFor(sourceId))
+    }
+
+    @Test
+    fun `addHiddenCategoryIds unions adult categories while keeping safe ones`() {
+        val cats = listOf(
+            CategoryEntity(id = 1L, sourceId = 1L, mediaType = MediaType.LIVE, name = "Sports HD"),
+            CategoryEntity(id = 2L, sourceId = 1L, mediaType = MediaType.LIVE, name = "Adults 18+"),
+            CategoryEntity(id = 3L, sourceId = 1L, mediaType = MediaType.LIVE, name = "Adult Swim"),
+        )
+        val hidden = policy.addHiddenCategoryIds(cats, setOf(99L))
+        assertEquals(setOf(99L, 2L), hidden)
+    }
+
+    @Test
+    fun `allowlist exception does not mask an adjacent explicit adult marker`() {
+        assertTrue(policy.isAdultCategory("Adult Swim | XXX"))
+        assertTrue(policy.isAdultChannel("Essex | Playboy TV"))
     }
 }

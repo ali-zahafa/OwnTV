@@ -135,16 +135,16 @@ class SearchViewModel(
         val catNames = catIds.mapNotNull { id -> categoryDao.getById(id)?.let { id to it.name } }.toMap()
         return SearchResults(
             channels = raw.channels.filterNot { res ->
-                policy.isAdultChannel(res.channel.name, catNames[res.channel.categoryId], res.channel.streamUrl)
+                policy.isAdultChannel(res.channel.name, catNames[res.channel.categoryId], res.channel.streamUrl, isProviderAdult = res.channel.isAdult, sourceId = res.channel.sourceId)
             },
             movies = raw.movies.filterNot { m ->
-                policy.isAdultVod(m.name, catNames[m.categoryId], m.plot)
+                policy.isAdultVod(m.name, catNames[m.categoryId], m.plot, isProviderAdult = m.isAdult, sourceId = m.sourceId)
             },
             series = raw.series.filterNot { s ->
-                policy.isAdultVod(s.name, catNames[s.categoryId], s.plot)
+                policy.isAdultVod(s.name, catNames[s.categoryId], s.plot, isProviderAdult = s.isAdult, sourceId = s.sourceId)
             },
             programmes = raw.programmes.filterNot { p ->
-                policy.isAdultChannel(p.channel.name, catNames[p.channel.categoryId], p.channel.streamUrl) ||
+                policy.isAdultChannel(p.channel.name, catNames[p.channel.categoryId], p.channel.streamUrl, isProviderAdult = p.channel.isAdult, sourceId = p.channel.sourceId) ||
                     policy.isAdultVod(p.programme.title, catNames[p.channel.categoryId], p.programme.description)
             },
         )

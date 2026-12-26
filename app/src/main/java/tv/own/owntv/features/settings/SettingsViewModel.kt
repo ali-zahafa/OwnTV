@@ -701,7 +701,7 @@ class SettingsViewModel(
             .asSequence()
             .filter { tv.own.owntv.core.customize.CustomizeKeys.channel(it) !in customizations.hiddenItems }
             .filter { it.categoryId == null || it.categoryId !in hiddenCategoryIds }
-            .filterNot { adultPolicy.isAdultChannel(it.name, catNames[it.categoryId], it.streamUrl) }
+            .filterNot { adultPolicy.isAdultChannel(it.name, catNames[it.categoryId], it.streamUrl, isProviderAdult = it.isAdult, sourceId = it.sourceId) }
             .take(300)
             .toList()
     }

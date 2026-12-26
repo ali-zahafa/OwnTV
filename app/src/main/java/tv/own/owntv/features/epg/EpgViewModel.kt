@@ -1063,7 +1063,7 @@ class EpgViewModel(
                 .filter {
                     memberIds != null || it.categoryId == null || it.categoryId !in hiddenCatIds
                 }
-                .filterNot { adultPolicy.isAdultChannel(it.name, catNamesById[it.categoryId], it.streamUrl) }
+                .filterNot { adultPolicy.isAdultChannel(it.name, catNamesById[it.categoryId], it.streamUrl, isProviderAdult = it.isAdult, sourceId = it.sourceId) }
                 .map { ch -> cust.itemNames[CustomizeKeys.channel(ch)]?.let { ch.copy(name = it) } ?: ch }
             val matched = applyEpgMatches(auto, cust, playlistIds, q)
             // The Order menu: Provider (also the old stored LIVE_TV value), A–Z,

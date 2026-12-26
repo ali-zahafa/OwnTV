@@ -26,6 +26,7 @@
 1	log	app/src/main/java/tv/own/owntv/BlurredBackdropLoader.kt	blur: produceState failed: ${it.javaClass.simpleName}: ${it.message}
 1	log	app/src/main/java/tv/own/owntv/MainActivity.kt	OwnTVHome
 1	compiler	app/src/main/java/tv/own/owntv/MainActivity.kt	RememberReturnType
+1	log	app/src/main/java/tv/own/owntv/MainActivity.kt	adult filter purge failed: ${it.message}
 1	log	app/src/main/java/tv/own/owntv/MainActivity.kt	database probe failed: $error
 1	performance	app/src/main/java/tv/own/owntv/MainActivity.kt	db-probed
 1	performance	app/src/main/java/tv/own/owntv/MainActivity.kt	destination-ready
@@ -40,59 +41,72 @@
 1	file-path	app/src/main/java/tv/own/owntv/OwnTVApp.kt	image_cache
 1	performance	app/src/main/java/tv/own/owntv/OwnTVApp.kt	koin-started
 3	empty	app/src/main/java/tv/own/owntv/core/i18n/LocalizedContent.kt	\0
-4	empty	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	\0
-1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	(?:^|\\s)(?:18\\+|\\+18|21\\+|\\+21|r18|nc17)(?:$|\\s)
-1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	(?:^|\\s)(?:18\\+|\\+18|21\\+|\\+21|r18|nc17|x18)(?:$|\\s)
+5	empty	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	\0
+1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	(?:^|\\s)${Regex.escape(kw)}(?:$|\\s)
 1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	(?:^|\\s)(?:18\\+|\\+18|21\\+|\\+21|r18|r-18|nc17|nc\\s+17|x18|x\\s+18)(?:$|\\s)
 1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	(?:^|\\s)(?:xx)(?:$|\\s)
 1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	(?:для\\s+взрослых|взрослые|порно|эротик|成人|成年人|성인)
-1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	(?:للكبار\\s+فقط|اباحي|اباحيه|سكس|بورن|بورنو)
-1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	(?:للكبار|اباحي|اباحيه|سكس|بورن|بورنو|جنسي)
-1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	(?:للكبار|اباحي|اباحيه|سكس|بورن|بورنو|جنسي|عراه|بالغين|افلام\\s+كبار|قنوات\\s+كبار)
+1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	(?:للكبار|بالغين|اباحي|اباحيه|قنوات\\s+اباحيه|افلام\\s+اباحيه|سكس|بورن|بورنو|جنسي|عراه|افلام\\s+كبار|قنوات\\s+كبار)
 1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	/(?:xxx|porn|porno|adult|adults|nsfw|erotic|18\\+|\\+18|hentai)(?:/|$|\\?|&|\\.|-|_)
+1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	21 Jump Street
+1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	Adult Contemporary Music
+1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	Adult Swim
+1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	Adulting
+1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	Cinema 21
+1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	Essex
+1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	Fox 18
+1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	Middlesex
+1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	Plus 18 Club
+1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	Sex Education
+1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	Sex and the City
+1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	Sussex
+1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	Wessex
 1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	[^\\p{L}\\p{N}+]
 1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	\\b(?:adult\\s+channel|spicy\\s+tv|hot\\s+club\\s+tv|erox\\s+hd|true\\s+amateurs|digital\\s+playground|twisted\\s+visual)\\b
+1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	\\b(?:adult\\s+hd|adult\\s+tv|adult\\s+channel|adult\\s+\\d+|sex\\s+tv|sex\\s+channel|ero\\s+tv|erotv|sexy\\s+tv|sexy\\s+sat|hot\\s+sex|strip\\s+club)\\b
+1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	\\b(?:adulting|essex|sussex|middlesex|wessex|sextant|sextet|sexton)\\b
+1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	\\b(?:adults\\s+only|adult\\s+only|for\\s+adults|only\\s+adults|vip\\s+adult|x\\s+rated|xrated|rated\\s+r|24\\s+7\\s+xxx)\\b
 1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	\\b(?:adult|adults|adulte|adultes|adulto|adultos|adulti|nsfw|xxx|xxxx|porn|porno|pornography|pornografia)\\b
 1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	\\b(?:babestation|babes\\s+tv|xtsy|exotica|private\\s+tv|private\\s+spice|dusk\\s+tv|extasy|extasy\\s+tv)\\b
 1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	\\b(?:blue\\s+hustler|dorcel\\s+tv|dorcel\\s+xxx|hustler\\s+tv|hustler\\s+hd|playboy\\s+tv|penthouse\\s+gold|penthouse\\s+black|penthouse\\s+hd)\\b
 1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	\\b(?:brazzers|brazzer|playboy|playgirl|hustler|penthouse|dorcel|marc\\s+dorcel)\\b
-1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	\\b(?:camgirl|camgirls|webcam\\s+sex|stripchat|striptease|escort|milf|bdsm|fetish|bukkake|gangbang|swinger|swingers)\\b
+1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	\\b(?:camgirl|camgirls|webcam\\s+sex|stripchat|striptease|escort|milf|bdsm|fetish|bukkake|gangbang|swinger|swingers|onlyfans)\\b
 1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	\\b(?:erotic|erotica|erotik|erotique|erotico|erotika|sex|sexy|sexshop|sextv|hardcore|softcore|hentai|ecchi)\\b
-1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	\\b(?:for\\s+adults|only\\s+adults|x\\s+rated|xrated|adult\\s+only|adults\\s+only|playboy|onlyfans)\\b
-1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	\\b(?:hardcore|softcore|hentai|x\\s+rated|xrated|adult\\s+only|adults\\s+only|adult\\s+hd|adult\\s+tv|adult\\s+channel|adult\\s+\\d+)\\b
 1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	\\b(?:peliculas\\s+x|cine\\s+x|canal\\s+x|tv\\s+x|interdit\\s+18|dla\\s+doroslych|pro\\s+dospele|pro\\s+dospely|fur\\s+erwachsene|para\\s+adultos|yetiskin|volwassenen|vuxen|voksne|aikuisille)\\b
 1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	\\b(?:pink\\s+o|pinko|cento\\s+x\\s+cento|centoxcento|superone|erox|eroxxx|jasmin\\s+tv|livejasmin|live\\s+jasmin)\\b
 1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	\\b(?:pornhub|xvideos|xnxx|xhamster|chaturbate|stripchat|brazzers|redtube|youporn)\\b
 1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	\\b(?:pornhub|xvideos|xnxx|xhamster|youporn|redtube|spankbang|eporner|man\\s+x\\s+tv|satisfaction\\s+tv)\\b
 1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	\\b(?:reality\\s+kings|evil\\s+angel|bangbros|bang\\s+bros|naughty\\s+america|teamskeet|mofos|faketaxi|fake\\s+taxi)\\b
 1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	\\b(?:redlight|red\\s+light|vivid\\s+tv|vivid\\s+red|vivid\\s+touch|venus\\s+tv|sextreme|sex\\s+treme)\\b
-1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	\\b(?:sex\\s+tv|sextv|sex\\s+channel|ero\\s+tv|erotv|sexy\\s+tv|sexy\\s+sat|hot\\s+sex|gay\\s+xxx|lesbian\\s+xxx|milf|bdsm|fetish|striptease|strip\\s+club|onlyfans)\\b
 1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	\\b(?:television\\s+x|redhot\\s+tv|red\\s+hot\\s+tv|redhot\\s+sex|chaturbate|stripchat|bongacams|cam4|camsoda|myfreecams)\\b
 1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	\\b(?:vixen|blacked|tushy|wicked\\s+tv|x\\s+art|french\\s+lover|sexation|sextasy|visit\\s+x|beate\\s+uhse|blue\\s+movie)\\b
-1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	\\b(?:xxx|xxxx|nsfw|porn|porno|pornography|pornografia|erotic|erotica|erotik|erotique|erotico|erotika)\\b
-1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	\\b(?:xxx|xxxx|nsfw|porn|porno|pornography|pornografia|hentai|hardcore|softcore|x\\s+rated|xrated|onlyfans|bdsm|bukkake|gangbang)\\b
+1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	\\b21\\s+jump\\s+street\\b
+1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	\\badult\\s+contemporary\\s+music\\b
 1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	\\badult\\s+swim\\b
-1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	\\bessex\\b
-1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	\\bmiddlesex\\b
+1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	\\bcinema\\s+21\\b
+1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	\\bfox\\s+18\\b
+1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	\\bplus\\s+18\\s+club\\b
 1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	\\bsex\\s+and\\s+the\\s+city\\b
 1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	\\bsex\\s+crimes\\b
 1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	\\bsex\\s+education\\b
 1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	\\bsex\\s+pistols\\b
-1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	\\bsextant\\b
-1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	\\bsextet\\b
-1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	\\bsexton\\b
-1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	\\bsussex\\b
 1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	\\bthe\\s+sex\\s+lives\\b
-1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	\\bwessex\\b
+1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	\\bx\\s+x\\s+x\\b
 1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	\\p{M}+
-1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	\\s+
+2	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	\\s+
+1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	cat:$categoryName
+1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	ch:${name.orEmpty()}|${categoryName.orEmpty()}|${streamUrl.orEmpty()}
+1	regex	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterPolicy.kt	vod:${name.orEmpty()}|${categoryName.orEmpty()}|${plot?.hashCode() ?: 0}
+1	preference-key	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterStore.kt	,
 2	technical	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterStore.kt	PIN must be exactly 6 digits
 1	preference-key	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterStore.kt	adult_filter
 1	preference-key	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterStore.kt	custom_keywords
 1	preference-key	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterStore.kt	enabled
 1	preference-key	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterStore.kt	filter_titles
 1	preference-key	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterStore.kt	pin_hash
+1	preference-key	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterStore.kt	purged_once_v1
 4	empty	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterUi.kt	\0
+1	technical	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterUi.kt	${stringResource(R.string.adult_filter_manage_on_body)} ${stringResource(R.string.adult_filter_hidden_summary, catsText, chsText)}
 1	technical	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterUi.kt	${stringResource(R.string.common_on)} · ${filterState.customKeywords.size}
 1	technical	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterUi.kt	adult_confirm_${step.isChange}_${step.mismatch}
 1	technical	app/src/main/java/tv/own/owntv/features/adultfilter/AdultFilterUi.kt	adult_content_filter

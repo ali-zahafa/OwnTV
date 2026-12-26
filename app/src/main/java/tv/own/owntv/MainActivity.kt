@@ -154,6 +154,7 @@ open class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        quickMenuHandler.removeCallbacks(quickMenuRunnable)
         externalPlayerCoordinator.detachHost(externalPlayerLauncher)
         visibility.removeListener(onVisibility)
         super.onDestroy()
@@ -253,6 +254,19 @@ open class MainActivity : ComponentActivity() {
             return
         }
         Perf.stamp("db-probed") // main thread was blocked here: everything above is pre-composition
+        Thread {
+            kotlinx.coroutines.runBlocking {
+                runCatching {
+                    val db = get<tv.own.owntv.core.database.OwnTVDatabase>()
+                    get<tv.own.owntv.features.adultfilter.AdultFilterStore>().purgeOnceIfNeeded(
+                        categoryDao = db.categoryDao(),
+                        channelDao = db.channelDao(),
+                        movieDao = db.movieDao(),
+                        seriesDao = db.seriesDao(),
+                    )
+                }.onFailure { Log.w(TAG, "adult filter purge failed: ${it.message}") }
+            }
+        }.apply { isDaemon = true; start() }
         setContent {
             // First composition pass — splits "process start → Compose is running" from
             // "Compose is running → the destination's data arrived".
@@ -537,6 +551,44 @@ open class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    private val quickMenuHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var quickMenuSwallowUp = false
+    private val quickMenuRunnable = Runnable {
+        if (tv.own.owntv.features.quickmenu.QuickSideMenuController.openForActiveSection()) {
+            quickMenuSwallowUp = true
+        }
+    }
+
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        val isOkKey = event.keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER ||
+            event.keyCode == android.view.KeyEvent.KEYCODE_ENTER
+        if (isOkKey) {
+            when (event.action) {
+                android.view.KeyEvent.ACTION_DOWN -> {
+                    if (event.repeatCount == 0 &&
+                        tv.own.owntv.features.quickmenu.QuickSideMenuController.canTrigger()
+                    ) {
+                        quickMenuHandler.removeCallbacks(quickMenuRunnable)
+                        quickMenuHandler.postDelayed(
+                            quickMenuRunnable,
+                            tv.own.owntv.features.quickmenu.QuickSideMenuController.HOLD_MS,
+                        )
+                    }
+                }
+                android.view.KeyEvent.ACTION_UP -> {
+                    quickMenuHandler.removeCallbacks(quickMenuRunnable)
+                    if (quickMenuSwallowUp) {
+                        quickMenuSwallowUp = false
+                        return true
+                    }
+                }
+            }
+        } else if (event.action == android.view.KeyEvent.ACTION_DOWN) {
+            quickMenuHandler.removeCallbacks(quickMenuRunnable)
+        }
+        return super.dispatchKeyEvent(event)
     }
 }
 

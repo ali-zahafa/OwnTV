@@ -593,7 +593,7 @@ class SeriesViewModel(
                 else paging.filter { s ->
                     CustomizeKeys.series(s) !in cust.hiddenItems && !cust.seals(args.key) && !cust.sealsItemIn(s.categoryId) &&
                         (s.categoryId == null || s.categoryId !in cs.hiddenCats) &&
-                        !adult.isAdultVod(s.name, catNames[s.categoryId], s.plot) &&
+                        !adult.isAdultVod(s.name, catNames[s.categoryId], s.plot, isProviderAdult = s.isAdult, sourceId = s.sourceId) &&
                         // Moved-out items leave ONLY their origin folder (they stay in All/search).
                         (movedFrom[CustomizeKeys.series(s)]?.let { origin ->
                             args.key !is LiveKey.Folder || origin != folderContextKeys.value[args.key.id]

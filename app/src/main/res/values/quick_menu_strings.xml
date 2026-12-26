@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="quick_menu_live_title">Live channels</string>
+    <string name="quick_menu_movies_title">Movies</string>
+    <string name="quick_menu_series_title">Series</string>
+    <string name="quick_menu_hint">Right/Left: items · Back: step back</string>
+    <string name="quick_menu_loading">Loading…</string>
+    <string name="quick_menu_empty">No items found</string>
+</resources>

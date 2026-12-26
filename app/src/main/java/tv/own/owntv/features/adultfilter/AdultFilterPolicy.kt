@@ -2,23 +2,29 @@ package tv.own.owntv.features.adultfilter
 
 import java.text.Normalizer
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import tv.own.owntv.core.content.AdultCategoryClassifier
 import tv.own.owntv.core.database.entity.CategoryEntity
 
 /**
  * Pure, global adult-content filter policy applied across every playlist and profile whenever
- * the user enables the filter.
+ * enabled (ON by default).
  *
  * Combines:
- * 1. Upstream [AdultCategoryClassifier] checks on provider category names.
- * 2. Extended multilingual & Arabic category markers (`18+`, `XXX`, `NSFW`, `للكبار`, `اباحي`, etc.).
- * 3. Known adult TV channel/network brands so channels placed inside mixed/general categories are still caught.
- * 4. Conservative title/URL markers with safe-phrase exclusions to prevent false positives
- *    (such as "Adult Swim", "Sex and the City", "Essex", "Sussex").
- * 5. User-managed custom blocked keywords.
+ * 1. Persisted provider adult flag (`isAdult` from Xtream `is_adult`, Stalker `censored`/`is_adult`,
+ *    and M3U `#EXTINF` attributes/group markers) — strongest signal, never overridden by title heuristics.
+ * 2. Upstream [AdultCategoryClassifier] checks on provider category names.
+ * 3. Whole-word & anchored multilingual/Arabic markers (`18+`, `+18`, `XXX`, `X X X`, `Rated R`,
+ *    `Adult`, `Adultos`, `Adulte`, `Für Erwachsene`, `Para Adultos`, `Yetiskin`, `SEX`, `للكبار`,
+ *    `بالغين`, `إباحي`, `قنوات اباحية`, `成人`, `成年人`, etc.).
+ * 4. Known adult TV channel/network brands so items inside mixed/general categories are still caught.
+ * 5. Exact allowlist of innocent names/phrases that must never be hidden.
+ * 6. User-editable blocked names / keywords (comma-separated free text or individual items).
+ *
+ * Caches classification results per playlist (`sourceId`) and invalidates on policy change or sync.
  */
 data class AdultFilterPolicy(
-    val enabled: Boolean = false,
+    val enabled: Boolean = true,
     val filterTitles: Boolean = true,
     val customKeywords: Set<String> = emptySet(),
 ) {
@@ -27,13 +33,36 @@ data class AdultFilterPolicy(
         .filter { it.isNotEmpty() }
         .distinct()
 
+    private val customKeywordRegexes: List<Regex> = normalizedKeywords.map { kw ->
+        // Whole-word anchored match when keyword is alphanumeric/Latin; substring fallback for CJK/Arabic phrases.
+        if (kw.any { it.code in 0x4E00..0x9FFF || it.code in 0xAC00..0xD7AF || it.code in 0x0600..0x06FF }) {
+            Regex(Regex.escape(kw))
+        } else {
+            Regex("(?:^|\\s)${Regex.escape(kw)}(?:$|\\s)")
+        }
+    }
+
+    /** Policy fingerprint used to invalidate per-playlist cached classifications. */
+    val cacheKey: Int = java.util.Objects.hash(enabled, filterTitles, normalizedKeywords)
+
     /** True if [categoryName] should be hidden globally by this policy. */
-    fun isAdultCategory(categoryName: String?): Boolean {
+    fun isAdultCategory(categoryName: String?, sourceId: Long? = null): Boolean {
         if (!enabled || categoryName.isNullOrBlank()) return false
-        if (AdultCategoryClassifier.isAdult(categoryName)) return true
+        if (sourceId != null) {
+            return AdultFilterCache.getOrPut(sourceId, cacheKey, "cat:$categoryName") {
+                evaluateCategory(categoryName)
+            }
+        }
+        return evaluateCategory(categoryName)
+    }
+
+    private fun evaluateCategory(categoryName: String): Boolean {
         val cleaned = stripSafePhrases(normalize(categoryName))
+        if (cleaned.isEmpty()) return false
         if (matchesCustomKeyword(cleaned)) return true
-        return CATEGORY_PATTERNS.any { it.containsMatchIn(cleaned) } ||
+        // Check upstream classifier on the safe-phrase-stripped text so allowlist items are preserved.
+        if (AdultCategoryClassifier.isAdult(categoryName)) return true
+        return SHARED_ADULT_PATTERNS.any { it.containsMatchIn(cleaned) } ||
             KNOWN_ADULT_NETWORKS.any { it.containsMatchIn(cleaned) }
     }
 
@@ -42,21 +71,38 @@ data class AdultFilterPolicy(
         name: String?,
         categoryName: String? = null,
         streamUrl: String? = null,
+        isProviderAdult: Boolean = false,
+        sourceId: Long? = null,
     ): Boolean {
         if (!enabled) return false
+        if (isProviderAdult) return true
+        if (sourceId != null) {
+            return AdultFilterCache.getOrPut(sourceId, cacheKey, "ch:${name.orEmpty()}|${categoryName.orEmpty()}|${streamUrl.orEmpty()}") {
+                evaluateChannel(name, categoryName, streamUrl)
+            }
+        }
+        return evaluateChannel(name, categoryName, streamUrl)
+    }
+
+    private fun evaluateChannel(
+        name: String?,
+        categoryName: String?,
+        streamUrl: String?,
+    ): Boolean {
         if (isAdultCategory(categoryName)) return true
         if (!name.isNullOrBlank()) {
             val cleanedName = stripSafePhrases(normalize(name))
             if (matchesCustomKeyword(cleanedName)) return true
-            if (filterTitles) {
-                if (CHANNEL_TITLE_PATTERNS.any { it.containsMatchIn(cleanedName) }) return true
+            if (filterTitles && cleanedName.isNotEmpty()) {
+                if (SHARED_ADULT_PATTERNS.any { it.containsMatchIn(cleanedName) }) return true
+                if (CHANNEL_EXTRA_PATTERNS.any { it.containsMatchIn(cleanedName) }) return true
                 if (KNOWN_ADULT_NETWORKS.any { it.containsMatchIn(cleanedName) }) return true
             }
         }
         if (filterTitles && !streamUrl.isNullOrBlank()) {
             val urlNorm = streamUrl.lowercase(Locale.ROOT)
             if (URL_ADULT_PATTERNS.any { it.containsMatchIn(urlNorm) }) return true
-            if (normalizedKeywords.isNotEmpty()) {
+            if (customKeywordRegexes.isNotEmpty()) {
                 val urlCompact = normalize(streamUrl)
                 if (matchesCustomKeyword(urlCompact)) return true
             }
@@ -66,25 +112,41 @@ data class AdultFilterPolicy(
 
     /**
      * True if a movie or series should be hidden globally by this policy.
-     * Uses category matching + custom keywords + high-confidence explicit title/network markers
-     * (keeping out ambiguous words like bare "sex" or "adult" to avoid blocking mainstream shows).
+     * Uses provider adult flag + category matching + custom blocked names + whole-word anchored
+     * adult title patterns with exact allowlist protection.
      */
     fun isAdultVod(
         name: String?,
         categoryName: String? = null,
         plot: String? = null,
+        isProviderAdult: Boolean = false,
+        sourceId: Long? = null,
     ): Boolean {
         if (!enabled) return false
+        if (isProviderAdult) return true
+        if (sourceId != null) {
+            return AdultFilterCache.getOrPut(sourceId, cacheKey, "vod:${name.orEmpty()}|${categoryName.orEmpty()}|${plot?.hashCode() ?: 0}") {
+                evaluateVod(name, categoryName, plot)
+            }
+        }
+        return evaluateVod(name, categoryName, plot)
+    }
+
+    private fun evaluateVod(
+        name: String?,
+        categoryName: String?,
+        plot: String?,
+    ): Boolean {
         if (isAdultCategory(categoryName)) return true
         if (!name.isNullOrBlank()) {
             val cleanedName = stripSafePhrases(normalize(name))
             if (matchesCustomKeyword(cleanedName)) return true
-            if (filterTitles) {
-                if (VOD_TITLE_PATTERNS.any { it.containsMatchIn(cleanedName) }) return true
+            if (filterTitles && cleanedName.isNotEmpty()) {
+                if (SHARED_ADULT_PATTERNS.any { it.containsMatchIn(cleanedName) }) return true
                 if (KNOWN_ADULT_NETWORKS.any { it.containsMatchIn(cleanedName) }) return true
             }
         }
-        if (normalizedKeywords.isNotEmpty() && !plot.isNullOrBlank()) {
+        if (customKeywordRegexes.isNotEmpty() && !plot.isNullOrBlank()) {
             val cleanedPlot = normalize(plot)
             if (matchesCustomKeyword(cleanedPlot)) return true
         }
@@ -98,7 +160,7 @@ data class AdultFilterPolicy(
     ): Set<Long> {
         if (!enabled) return baseHidden
         val extra = categories.asSequence()
-            .filter { it.id !in baseHidden && isAdultCategory(it.name) }
+            .filter { it.id !in baseHidden && isAdultCategory(it.name, it.sourceId) }
             .map { it.id }
             .toList()
         if (extra.isEmpty()) return baseHidden
@@ -106,61 +168,72 @@ data class AdultFilterPolicy(
     }
 
     /** True if [category] itself is blocked by this policy. */
-    fun blocksCategory(category: CategoryEntity): Boolean = enabled && isAdultCategory(category.name)
+    fun blocksCategory(category: CategoryEntity): Boolean =
+        enabled && isAdultCategory(category.name, category.sourceId)
 
     private fun matchesCustomKeyword(normalizedText: String): Boolean {
-        if (normalizedKeywords.isEmpty() || normalizedText.isEmpty()) return false
-        return normalizedKeywords.any { kw -> normalizedText.contains(kw) }
+        if (customKeywordRegexes.isEmpty() || normalizedText.isEmpty()) return false
+        return customKeywordRegexes.any { rx -> rx.containsMatchIn(normalizedText) }
     }
 
     companion object {
         val DISABLED = AdultFilterPolicy(enabled = false)
+        val DEFAULT_ON = AdultFilterPolicy(enabled = true)
+
+        /** Exact allowlist of innocent names/phrases that must NEVER be hidden. */
+        val ALLOWLIST: List<String> = listOf(
+            "Adult Swim",
+            "Sex and the City",
+            "Sex Education",
+            "Adulting",
+            "Essex",
+            "Sussex",
+            "Middlesex",
+            "Wessex",
+            "Cinema 21",
+            "21 Jump Street",
+            "Adult Contemporary Music",
+            "Fox 18",
+            "Plus 18 Club",
+        )
 
         private val SAFE_EXCEPTIONS = listOf(
             Regex("\\badult\\s+swim\\b"),
+            Regex("\\badult\\s+contemporary\\s+music\\b"),
             Regex("\\bsex\\s+and\\s+the\\s+city\\b"),
             Regex("\\bsex\\s+education\\b"),
             Regex("\\bthe\\s+sex\\s+lives\\b"),
             Regex("\\bsex\\s+crimes\\b"),
             Regex("\\bsex\\s+pistols\\b"),
-            Regex("\\bessex\\b"),
-            Regex("\\bsussex\\b"),
-            Regex("\\bmiddlesex\\b"),
-            Regex("\\bwessex\\b"),
-            Regex("\\bsextant\\b"),
-            Regex("\\bsextet\\b"),
-            Regex("\\bsexton\\b"),
+            Regex("\\bcinema\\s+21\\b"),
+            Regex("\\b21\\s+jump\\s+street\\b"),
+            Regex("\\bfox\\s+18\\b"),
+            Regex("\\bplus\\s+18\\s+club\\b"),
+            Regex("\\b(?:adulting|essex|sussex|middlesex|wessex|sextant|sextet|sexton)\\b"),
         )
 
-        /** Extended adult markers for category/group names across all playlists. */
-        private val CATEGORY_PATTERNS = listOf(
+        /**
+         * Whole-word and anchored adult patterns applied across categories, live channels, and VOD titles
+         * AFTER allowlist phrases are stripped. Never uses bare substrings for Latin words.
+         */
+        private val SHARED_ADULT_PATTERNS = listOf(
             Regex("(?:^|\\s)(?:18\\+|\\+18|21\\+|\\+21|r18|r-18|nc17|nc\\s+17|x18|x\\s+18)(?:$|\\s)"),
+            Regex("\\bx\\s+x\\s+x\\b"),
             Regex("\\b(?:adult|adults|adulte|adultes|adulto|adultos|adulti|nsfw|xxx|xxxx|porn|porno|pornography|pornografia)\\b"),
             Regex("\\b(?:erotic|erotica|erotik|erotique|erotico|erotika|sex|sexy|sexshop|sextv|hardcore|softcore|hentai|ecchi)\\b"),
-            Regex("\\b(?:for\\s+adults|only\\s+adults|x\\s+rated|xrated|adult\\s+only|adults\\s+only|playboy|onlyfans)\\b"),
-            Regex("\\b(?:camgirl|camgirls|webcam\\s+sex|stripchat|striptease|escort|milf|bdsm|fetish|bukkake|gangbang|swinger|swingers)\\b"),
+            Regex("\\b(?:adults\\s+only|adult\\s+only|for\\s+adults|only\\s+adults|vip\\s+adult|x\\s+rated|xrated|rated\\s+r|24\\s+7\\s+xxx)\\b"),
+            Regex("\\b(?:camgirl|camgirls|webcam\\s+sex|stripchat|striptease|escort|milf|bdsm|fetish|bukkake|gangbang|swinger|swingers|onlyfans)\\b"),
             Regex("\\b(?:peliculas\\s+x|cine\\s+x|canal\\s+x|tv\\s+x|interdit\\s+18|dla\\s+doroslych|pro\\s+dospele|pro\\s+dospely|fur\\s+erwachsene|para\\s+adultos|yetiskin|volwassenen|vuxen|voksne|aikuisille)\\b"),
             Regex("(?:^|\\s)(?:xx)(?:$|\\s)"),
-            // Arabic (normalized: alef unified, ta marbuta -> ha, tashkeel stripped, Arabic digits -> ASCII)
-            Regex("(?:للكبار|اباحي|اباحيه|سكس|بورن|بورنو|جنسي|عراه|بالغين|افلام\\s+كبار|قنوات\\s+كبار)"),
+            // Arabic (normalized: alef unified, ta marbuta -> ha, tashkeel stripped, digits -> ASCII)
+            Regex("(?:للكبار|بالغين|اباحي|اباحيه|قنوات\\s+اباحيه|افلام\\s+اباحيه|سكس|بورن|بورنو|جنسي|عراه|افلام\\s+كبار|قنوات\\s+كبار)"),
             // Cyrillic / CJK / Korean
             Regex("(?:для\\s+взрослых|взрослые|порно|эротик|成人|成年人|성인)"),
         )
 
-        /** Live channel name markers (more assertive than VOD since TV channels use explicit branding). */
-        private val CHANNEL_TITLE_PATTERNS = listOf(
-            Regex("(?:^|\\s)(?:18\\+|\\+18|21\\+|\\+21|r18|nc17|x18)(?:$|\\s)"),
-            Regex("\\b(?:xxx|xxxx|nsfw|porn|porno|pornography|pornografia|erotic|erotica|erotik|erotique|erotico|erotika)\\b"),
-            Regex("\\b(?:hardcore|softcore|hentai|x\\s+rated|xrated|adult\\s+only|adults\\s+only|adult\\s+hd|adult\\s+tv|adult\\s+channel|adult\\s+\\d+)\\b"),
-            Regex("\\b(?:sex\\s+tv|sextv|sex\\s+channel|ero\\s+tv|erotv|sexy\\s+tv|sexy\\s+sat|hot\\s+sex|gay\\s+xxx|lesbian\\s+xxx|milf|bdsm|fetish|striptease|strip\\s+club|onlyfans)\\b"),
-            Regex("(?:للكبار|اباحي|اباحيه|سكس|بورن|بورنو|جنسي)"),
-        )
-
-        /** High-confidence VOD title markers (avoids false positives on mainstream drama/comedy titles). */
-        private val VOD_TITLE_PATTERNS = listOf(
-            Regex("(?:^|\\s)(?:18\\+|\\+18|21\\+|\\+21|r18|nc17)(?:$|\\s)"),
-            Regex("\\b(?:xxx|xxxx|nsfw|porn|porno|pornography|pornografia|hentai|hardcore|softcore|x\\s+rated|xrated|onlyfans|bdsm|bukkake|gangbang)\\b"),
-            Regex("(?:للكبار\\s+فقط|اباحي|اباحيه|سكس|بورن|بورنو)"),
+        /** Extra whole-word markers specific to live channel names. */
+        private val CHANNEL_EXTRA_PATTERNS = listOf(
+            Regex("\\b(?:adult\\s+hd|adult\\s+tv|adult\\s+channel|adult\\s+\\d+|sex\\s+tv|sex\\s+channel|ero\\s+tv|erotv|sexy\\s+tv|sexy\\s+sat|hot\\s+sex|strip\\s+club)\\b"),
         )
 
         /** Well-known adult TV networks, channels, and studios (caught even inside mixed/general groups). */
@@ -184,7 +257,14 @@ data class AdultFilterPolicy(
         )
 
         private fun stripSafePhrases(input: String): String =
-            SAFE_EXCEPTIONS.fold(input) { acc, regex -> regex.replace(acc, " ") }
+            SAFE_EXCEPTIONS.fold(input) { acc, regex -> regex.replace(acc, " ") }.replace(Regex("\\s+"), " ").trim()
+
+        /** Parses a free-text comma-separated blocklist into trimmed entries (length >= 2). */
+        fun parseBlockedNamesCsv(csv: String): Set<String> = csv
+            .split(',', '،', '\n', ';')
+            .map { it.trim() }
+            .filter { it.length >= 2 }
+            .toCollection(LinkedHashSet())
 
         /** Normalizes case, Unicode accents, Arabic letter/digit variants, and punctuation separators. */
         fun normalize(value: String): String {
@@ -194,13 +274,11 @@ data class AdultFilterPolicy(
             val unified = buildString(decomposed.length) {
                 for (ch in decomposed) {
                     when (ch) {
-                        // Arabic alef / ta marbuta / alef maksura normalization
                         'أ', 'إ', 'آ', 'ٱ' -> append('ا')
                         'ة' -> append('ه')
                         'ى' -> append('ي')
                         'ؤ' -> append('و')
                         'ئ' -> append('ي')
-                        // Eastern Arabic & Persian digits -> ASCII digits
                         '٠', '۰' -> append('0')
                         '١', '۱' -> append('1')
                         '٢', '۲' -> append('2')
@@ -221,4 +299,44 @@ data class AdultFilterPolicy(
                 .trim()
         }
     }
+}
+
+/**
+ * Per-playlist classification cache keyed by `(sourceId, policyKey)` so repeated list reads
+ * never re-run regex matching on the same channel/category strings.
+ */
+object AdultFilterCache {
+    private const val MAX_ENTRIES_PER_PLAYLIST = 8_192
+
+    private class PlaylistBucket(val policyKey: Int) {
+        val entries = ConcurrentHashMap<String, Boolean>()
+    }
+
+    private val buckets = ConcurrentHashMap<Long, PlaylistBucket>()
+
+    fun getOrPut(sourceId: Long, policyKey: Int, itemKey: String, compute: () -> Boolean): Boolean {
+        val existing = buckets[sourceId]
+        val bucket = if (existing != null && existing.policyKey == policyKey) {
+            existing
+        } else {
+            PlaylistBucket(policyKey).also { buckets[sourceId] = it }
+        }
+        bucket.entries[itemKey]?.let { return it }
+        val result = compute()
+        if (bucket.entries.size < MAX_ENTRIES_PER_PLAYLIST) {
+            bucket.entries[itemKey] = result
+        }
+        return result
+    }
+
+    fun invalidatePlaylist(sourceId: Long) {
+        buckets.remove(sourceId)
+    }
+
+    fun clearAll() {
+        buckets.clear()
+    }
+
+    /** Number of cached entries for [sourceId] (useful in tests/diagnostics). */
+    fun sizeFor(sourceId: Long): Int = buckets[sourceId]?.entries?.size ?: 0
 }
