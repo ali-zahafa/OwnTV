@@ -5,11 +5,16 @@
  * - Password-protected private web UI (Arabic, mobile-first)
  * - Two-way profile sync: the OwnTV app pushes its real profiles to /api/profiles so you can
  *   pick any profile (e.g. if you have 5 profiles) and add playlists directly inside it.
- * - Add / delete playlists of all 4 types:
+ * - Add / edit / delete playlists of all 4 types:
  *     1) Xtream Codes (Live / Movies / Series toggles)
  *     2) M3U URL
  *     3) M3U File Upload (stored in KV and served via private HTTPS URL)
  *     4) Stalker Portal (Live / Movies / Series toggles)
+ * - Automatic & manual subscription expiry checker:
+ *     - Xtream: queries player_api.php (user_info.exp_date + status)
+ *     - Stalker/Ministra: MAG250 handshake + get_profile + account_info (matches OwnTV_Core StalkerExpiry.kt)
+ *     - App push endpoint: POST /api/expiry (lets the TV app report expiry for portals that block datacenter IPs)
+ *     - Manual override inside the Edit modal
  * - Private JSON manifest endpoint (/api/manifest) consumed automatically by OwnTV
  *   without ever needing QR codes or LAN discovery.
  *
@@ -21,6 +26,16 @@
 const MANIFEST_KEY = "playlists_json";
 const PROFILES_KEY = "app_profiles_json";
 const FILE_PREFIX = "m3u_file:";
+
+const STALKER_UA =
+  "Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3 (KHTML, like Gecko) MAG200 stbapp ver: 2 rev: 250 Safari/533.3";
+const STALKER_EXPIRY_KEYS = [
+  "end_date",
+  "exp_date",
+  "expire_date",
+  "expire_billing_date",
+  "tariff_expired_date",
+];
 
 export default {
   async fetch(request, env) {
@@ -92,51 +107,135 @@ export default {
       const body = await request.json();
       const list = await loadPlaylists(env);
       const id = body.id || `${body.type || "p"}_${Date.now()}`;
-      const rawPid = Number(body.profileId);
-      const entry = {
-        id,
-        type: String(body.type || "").toLowerCase(),
-        name: String(body.name || "Playlist").trim(),
-        profileId: Number.isFinite(rawPid) && rawPid > 0 ? rawPid : null,
-        profileName: String(body.profileName || "").trim(),
-        userAgent: String(body.userAgent || "").trim(),
-        httpReferer: String(body.httpReferer || "").trim(),
-        autoRefresh: String(body.autoRefresh || "OFF"),
-      };
-      if (entry.type === "xtream") {
-        entry.server = String(body.server || "").trim();
-        entry.username = String(body.username || "").trim();
-        entry.password = String(body.password || "").trim();
-        entry.epgUrl = String(body.epgUrl || "").trim();
-        entry.live = body.live !== false;
-        entry.movies = body.movies !== false;
-        entry.series = body.series !== false;
-      } else if (entry.type === "m3u") {
-        entry.url = String(body.url || "").trim();
-        entry.epgUrl = String(body.epgUrl || "").trim();
-      } else if (entry.type === "m3u_file") {
-        const content = String(body.fileContent || "");
-        if (!content.trim()) return json({ error: "Empty M3U file" }, 400);
-        entry.fileId = id;
-        await env.PORTAL_KV.put(FILE_PREFIX + id, content);
-      } else if (entry.type === "stalker") {
-        entry.portalUrl = String(body.portalUrl || "").trim();
-        entry.mac = String(body.mac || "").trim();
-        entry.serialNumber = String(body.serialNumber || "").trim();
-        entry.deviceId = String(body.deviceId || "").trim();
-        entry.deviceId2 = String(body.deviceId2 || "").trim();
-        entry.signature = String(body.signature || "").trim();
-        entry.login = String(body.login || "").trim();
-        entry.password = String(body.password || "").trim();
-        entry.live = body.live !== false;
-        entry.movies = Boolean(body.movies);
-        entry.series = Boolean(body.series);
-      } else {
-        return json({ error: "Unsupported type" }, 400);
+      const built = await buildPlaylistEntry(id, body, null, env);
+      if (built.error) return json({ error: built.error }, 400);
+      const entry = built.entry;
+      // Best-effort initial expiry check on creation (unless user provided a manual value).
+      if (entry.expSource !== "manual" && (entry.type === "xtream" || entry.type === "stalker")) {
+        const exp = await checkPlaylistExpiry(entry);
+        applyExpiry(entry, exp);
       }
       list.push(entry);
       await env.PORTAL_KV.put(MANIFEST_KEY, JSON.stringify(list));
       return json({ ok: true, entry });
+    }
+
+    // Batch expiry refresh for all playlists
+    if (path === "/api/playlists/check-expiry" && request.method === "POST") {
+      if (!isAuthorized(request, url, env)) return json({ error: "Unauthorized" }, 401);
+      const body = await request.json().catch(() => ({}));
+      const force = Boolean(body.force);
+      const list = await loadPlaylists(env);
+      const results = await Promise.all(
+        list.map(async (p) => {
+          if (p.expSource === "manual" && !force) return { id: p.id, skipped: true };
+          if (p.type !== "xtream" && p.type !== "stalker") return { id: p.id, skipped: true };
+          const exp = await checkPlaylistExpiry(p);
+          applyExpiry(p, exp);
+          return { id: p.id, expDate: p.expDate, expStatus: p.expStatus, expError: p.expError };
+        }),
+      );
+      await env.PORTAL_KV.put(MANIFEST_KEY, JSON.stringify(list));
+      return json({ ok: true, results, playlists: list });
+    }
+
+    // App-side expiry push (for portals that block Cloudflare datacenter IPs)
+    if (path === "/api/expiry" && request.method === "POST") {
+      if (!isAuthorized(request, url, env)) return json({ error: "Unauthorized" }, 401);
+      const body = await request.json().catch(() => ({}));
+      const items = Array.isArray(body.items) ? body.items : body.id ? [body] : [];
+      const list = await loadPlaylists(env);
+      let updated = 0;
+      const now = Date.now();
+      for (const it of items) {
+        if (!it) continue;
+        const target = list.find(
+          (p) =>
+            (it.id && p.id === String(it.id)) ||
+            (it.name && p.name.trim().toLowerCase() === String(it.name).trim().toLowerCase()),
+        );
+        if (!target) continue;
+        const val = String(it.expDate || it.expires || "").trim();
+        if (!val) continue;
+        target.expDate = val;
+        target.expStatus = String(it.expStatus || "").trim() || (val === "unlimited" ? "Unlimited" : "");
+        target.expSource = "app";
+        target.expError = "";
+        target.expCheckedAt = now;
+        updated++;
+      }
+      if (updated > 0) await env.PORTAL_KV.put(MANIFEST_KEY, JSON.stringify(list));
+      return json({ ok: true, updated });
+    }
+
+    // Single-playlist expiry check
+    if (
+      path.startsWith("/api/playlists/") &&
+      path.endsWith("/check-expiry") &&
+      request.method === "POST"
+    ) {
+      if (!isAuthorized(request, url, env)) return json({ error: "Unauthorized" }, 401);
+      const id = decodeURIComponent(
+        path.slice("/api/playlists/".length, -"/check-expiry".length),
+      );
+      const list = await loadPlaylists(env);
+      const target = list.find((x) => x.id === id);
+      if (!target) return json({ error: "Not found" }, 404);
+      const exp = await checkPlaylistExpiry(target);
+      applyExpiry(target, exp);
+      await env.PORTAL_KV.put(MANIFEST_KEY, JSON.stringify(list));
+      return json({ ok: true, entry: target });
+    }
+
+    // Edit an existing playlist (preserves id & fileId when unchanged)
+    if (path.startsWith("/api/playlists/") && request.method === "PUT") {
+      if (!isAuthorized(request, url, env)) return json({ error: "Unauthorized" }, 401);
+      const id = decodeURIComponent(path.replace("/api/playlists/", ""));
+      const list = await loadPlaylists(env);
+      const idx = list.findIndex((x) => x.id === id);
+      if (idx === -1) return json({ error: "Not found" }, 404);
+      const existing = list[idx];
+      const body = await request.json();
+      const built = await buildPlaylistEntry(existing.id, { ...body, type: body.type || existing.type }, existing, env);
+      if (built.error) return json({ error: built.error }, 400);
+      const updated = built.entry;
+      updated.rev = (Number(existing.rev) || 1) + 1;
+      updated.updatedAt = Date.now();
+
+      const credsChanged =
+        existing.type !== updated.type ||
+        existing.server !== updated.server ||
+        existing.username !== updated.username ||
+        existing.password !== updated.password ||
+        existing.portalUrl !== updated.portalUrl ||
+        existing.mac !== updated.mac ||
+        existing.serialNumber !== updated.serialNumber ||
+        existing.login !== updated.login ||
+        existing.url !== updated.url;
+
+      if (updated.expSource === "manual") {
+        // Keep user's explicit manual expiry value.
+      } else if (credsChanged || !existing.expDate) {
+        if (updated.type === "xtream" || updated.type === "stalker") {
+          const exp = await checkPlaylistExpiry(updated);
+          applyExpiry(updated, exp);
+        } else {
+          updated.expDate = "";
+          updated.expStatus = "";
+          updated.expError = "";
+          updated.expSource = "";
+        }
+      } else {
+        updated.expDate = existing.expDate || "";
+        updated.expStatus = existing.expStatus || "";
+        updated.expError = existing.expError || "";
+        updated.expSource = existing.expSource || "";
+        updated.expCheckedAt = existing.expCheckedAt || 0;
+      }
+
+      list[idx] = updated;
+      await env.PORTAL_KV.put(MANIFEST_KEY, JSON.stringify(list));
+      return json({ ok: true, entry: updated });
     }
 
     if (path.startsWith("/api/playlists/") && request.method === "DELETE") {
@@ -156,6 +255,272 @@ export default {
     });
   },
 };
+
+async function buildPlaylistEntry(id, body, existing, env) {
+  const type = String(body.type || existing?.type || "").toLowerCase();
+  const rawPid = body.profileId === undefined ? existing?.profileId : Number(body.profileId);
+  const entry = {
+    id,
+    type,
+    name: String(body.name ?? existing?.name ?? "Playlist").trim() || "Playlist",
+    profileId: Number.isFinite(rawPid) && rawPid > 0 ? rawPid : null,
+    profileName: String(body.profileName ?? existing?.profileName ?? "").trim(),
+    userAgent: String(body.userAgent ?? existing?.userAgent ?? "").trim(),
+    httpReferer: String(body.httpReferer ?? existing?.httpReferer ?? "").trim(),
+    autoRefresh: String(body.autoRefresh ?? existing?.autoRefresh ?? "OFF"),
+  };
+
+  if (body.manualExpiry !== undefined) {
+    const manual = String(body.manualExpiry || "").trim();
+    if (manual) {
+      entry.expDate = manual;
+      entry.expStatus = manual === "unlimited" ? "Unlimited" : "";
+      entry.expSource = "manual";
+      entry.expError = "";
+      entry.expCheckedAt = Date.now();
+    } else if (existing?.expSource === "manual") {
+      // Cleared manual override -> trigger fresh auto check.
+      entry.expSource = "";
+      entry.expDate = "";
+      entry.expStatus = "";
+    } else if (existing) {
+      entry.expSource = existing.expSource || "";
+      entry.expDate = existing.expDate || "";
+      entry.expStatus = existing.expStatus || "";
+      entry.expError = existing.expError || "";
+      entry.expCheckedAt = existing.expCheckedAt || 0;
+    }
+  } else if (existing) {
+    entry.expSource = existing.expSource || "";
+    entry.expDate = existing.expDate || "";
+    entry.expStatus = existing.expStatus || "";
+    entry.expError = existing.expError || "";
+    entry.expCheckedAt = existing.expCheckedAt || 0;
+  }
+
+  if (type === "xtream") {
+    entry.server = String(body.server ?? existing?.server ?? "").trim();
+    entry.username = String(body.username ?? existing?.username ?? "").trim();
+    entry.password = String(body.password ?? existing?.password ?? "").trim();
+    entry.epgUrl = String(body.epgUrl ?? existing?.epgUrl ?? "").trim();
+    entry.live = body.live !== undefined ? Boolean(body.live) : (existing?.live !== false);
+    entry.movies = body.movies !== undefined ? Boolean(body.movies) : (existing?.movies !== false);
+    entry.series = body.series !== undefined ? Boolean(body.series) : (existing?.series !== false);
+  } else if (type === "m3u") {
+    entry.url = String(body.url ?? existing?.url ?? "").trim();
+    entry.epgUrl = String(body.epgUrl ?? existing?.epgUrl ?? "").trim();
+  } else if (type === "m3u_file") {
+    const content = String(body.fileContent || "");
+    if (content.trim()) {
+      const fileId = existing?.fileId || id;
+      entry.fileId = fileId;
+      await env.PORTAL_KV.put(FILE_PREFIX + fileId, content);
+    } else if (existing?.fileId) {
+      entry.fileId = existing.fileId;
+    } else {
+      return { error: "Empty M3U file" };
+    }
+  } else if (type === "stalker") {
+    entry.portalUrl = String(body.portalUrl ?? existing?.portalUrl ?? "").trim();
+    entry.mac = String(body.mac ?? existing?.mac ?? "").trim();
+    entry.serialNumber = String(body.serialNumber ?? existing?.serialNumber ?? "").trim();
+    entry.deviceId = String(body.deviceId ?? existing?.deviceId ?? "").trim();
+    entry.deviceId2 = String(body.deviceId2 ?? existing?.deviceId2 ?? "").trim();
+    entry.signature = String(body.signature ?? existing?.signature ?? "").trim();
+    entry.login = String(body.login ?? existing?.login ?? "").trim();
+    entry.password = String(body.password ?? existing?.password ?? "").trim();
+    entry.live = body.live !== undefined ? Boolean(body.live) : (existing?.live !== false);
+    entry.movies = body.movies !== undefined ? Boolean(body.movies) : Boolean(existing?.movies);
+    entry.series = body.series !== undefined ? Boolean(body.series) : Boolean(existing?.series);
+  } else {
+    return { error: "Unsupported type" };
+  }
+  return { entry };
+}
+
+function applyExpiry(entry, exp) {
+  entry.expCheckedAt = Date.now();
+  entry.expSource = "worker";
+  if (exp.ok) {
+    entry.expDate = exp.expDate || "";
+    entry.expStatus = exp.expStatus || "";
+    entry.expError = "";
+  } else {
+    // Keep any previously known date if a transient check failed.
+    if (!entry.expDate) entry.expDate = "";
+    if (!entry.expStatus) entry.expStatus = "";
+    entry.expError = exp.error || "check_failed";
+  }
+}
+
+async function checkPlaylistExpiry(entry) {
+  try {
+    if (entry.type === "xtream") return await fetchXtreamExpiry(entry);
+    if (entry.type === "stalker") return await fetchStalkerExpiry(entry);
+    return { ok: false, error: "unsupported" };
+  } catch (e) {
+    const msg = String(e?.message || "timeout").slice(0, 60);
+    return { ok: false, error: msg.includes("abort") || msg.includes("timed out") ? "timeout" : "unreachable" };
+  }
+}
+
+async function fetchXtreamExpiry(entry) {
+  let base = String(entry.server || "").trim().replace(/\/+$/, "");
+  if (!base || !entry.username) return { ok: false, error: "missing_creds" };
+  if (!/^https?:\/\//i.test(base)) base = "http://" + base;
+  const apiUrl =
+    `${base}/player_api.php?username=${encodeURIComponent(entry.username)}` +
+    `&password=${encodeURIComponent(entry.password || "")}`;
+  const resp = await fetch(apiUrl, {
+    headers: { "User-Agent": entry.userAgent || "IPTVSmartersPlayer" },
+    signal: AbortSignal.timeout(7000),
+  });
+  if (!resp.ok) return { ok: false, error: `HTTP ${resp.status}` };
+  const data = await resp.json().catch(() => null);
+  const ui = data && data.user_info;
+  if (!ui) return { ok: false, error: "invalid_response" };
+  const status = String(ui.status || "").trim();
+  const rawExp = ui.exp_date;
+  let expDate = "";
+  if (rawExp === null || rawExp === undefined || String(rawExp).trim() === "" || String(rawExp).toLowerCase() === "null" || String(rawExp) === "0") {
+    expDate = "unlimited";
+  } else if (/^\d+$/.test(String(rawExp).trim())) {
+    const secs = Number(String(rawExp).trim());
+    expDate = secs > 0 ? new Date(secs * 1000).toISOString().slice(0, 10) : "unlimited";
+  } else {
+    expDate = String(rawExp).trim();
+  }
+  return { ok: true, expDate, expStatus: status };
+}
+
+function stalkerCandidates(portalUrl) {
+  let raw = String(portalUrl || "").trim().replace(/\/+$/, "");
+  if (!raw) return [];
+  if (!/^https?:\/\//i.test(raw)) raw = "http://" + raw;
+  let origin = raw;
+  try {
+    origin = new URL(raw).origin;
+  } catch {
+    return [];
+  }
+  const out = [];
+  if (/\.php(\?|$)/i.test(raw)) {
+    out.push(raw.split("?")[0]);
+  } else if (/\/c$/i.test(raw)) {
+    const root = raw.slice(0, -2);
+    out.push(`${root}/portal.php`, `${root}/server/load.php`, `${raw}/server/load.php`);
+  } else {
+    out.push(`${raw}/portal.php`, `${raw}/server/load.php`, `${raw}/c/server/load.php`);
+  }
+  const unique = [...new Set(out)];
+  return unique.map((endpoint) => ({ endpoint, referer: `${origin}/c/` }));
+}
+
+function looksLikeExpiryValue(v) {
+  const s = String(v ?? "").trim();
+  return s.length > 0 && s.toLowerCase() !== "null" && !s.startsWith("0000") && s !== "0";
+}
+
+function extractStalkerExpiry(fields) {
+  for (const key of STALKER_EXPIRY_KEYS) {
+    if (looksLikeExpiryValue(fields[key])) return String(fields[key]).trim();
+  }
+  const phone = String(fields.phone ?? "").trim();
+  if (looksLikeExpiryValue(phone) && /(\d{4}|\d{1,2}[./-]\d{1,2})/.test(phone)) {
+    return phone;
+  }
+  return "";
+}
+
+async function fetchStalkerJson(endpoint, query, headers) {
+  const sep = endpoint.includes("?") ? "&" : "?";
+  const resp = await fetch(`${endpoint}${sep}${query}`, {
+    headers,
+    signal: AbortSignal.timeout(7000),
+  });
+  if (!resp.ok) return { _http: resp.status };
+  const text = await resp.text();
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+function flattenObjectStrings(obj, out = {}) {
+  if (!obj || typeof obj !== "object") return out;
+  for (const [k, v] of Object.entries(obj)) {
+    if (v === null || v === undefined) continue;
+    if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") {
+      out[k] = String(v);
+    }
+  }
+  return out;
+}
+
+async function fetchStalkerExpiry(entry) {
+  const mac = String(entry.mac || "").trim().toUpperCase();
+  if (!entry.portalUrl || !mac) return { ok: false, error: "missing_creds" };
+  const candidates = stalkerCandidates(entry.portalUrl);
+  if (!candidates.length) return { ok: false, error: "invalid_url" };
+
+  let lastErr = "unreachable";
+  for (const cand of candidates) {
+    try {
+      const baseHeaders = {
+        "User-Agent": entry.userAgent || STALKER_UA,
+        "Referer": entry.httpReferer || cand.referer,
+        "Cookie": `mac=${encodeURIComponent(mac)}; stb_lang=en; timezone=UTC`,
+        "X-User-Agent": "Model: MAG250; Link: WiFi",
+      };
+      const hs = await fetchStalkerJson(
+        cand.endpoint,
+        "type=stb&action=handshake&token=&prehash=0&JsHttpRequest=1-xml",
+        baseHeaders,
+      );
+      if (!hs || hs._http) {
+        if (hs?._http) lastErr = `HTTP ${hs._http}`;
+        continue;
+      }
+      const token = hs?.js?.token;
+      if (!token) {
+        lastErr = "auth_failed";
+        continue;
+      }
+      const authHeaders = { ...baseHeaders, Authorization: `Bearer ${token}` };
+      const fields = {};
+      const sn = entry.serialNumber ? `&sn=${encodeURIComponent(entry.serialNumber)}` : "";
+      const dev1 = entry.deviceId ? `&device_id=${encodeURIComponent(entry.deviceId)}` : "";
+      const dev2 = entry.deviceId2 ? `&device_id2=${encodeURIComponent(entry.deviceId2)}` : "";
+      const sig = entry.signature ? `&signature=${encodeURIComponent(entry.signature)}` : "";
+
+      const profile = await fetchStalkerJson(
+        cand.endpoint,
+        `type=stb&action=get_profile&hd=1&stb_type=MAG250&mac=${encodeURIComponent(mac)}${sn}${dev1}${dev2}${sig}&prehash=0&JsHttpRequest=1-xml`,
+        authHeaders,
+      );
+      if (profile?.js && typeof profile.js === "object") flattenObjectStrings(profile.js, fields);
+
+      const account = await fetchStalkerJson(
+        cand.endpoint,
+        "type=account_info&action=get_main_info&JsHttpRequest=1-xml",
+        authHeaders,
+      );
+      if (account?.js && typeof account.js === "object") {
+        // account_info wins over get_profile when present.
+        flattenObjectStrings(account.js, fields);
+      }
+
+      const expDate = extractStalkerExpiry(fields);
+      const status = String(fields.status || fields.account_status || "").trim();
+      if (expDate) return { ok: true, expDate, expStatus: status === "1" ? "Active" : status };
+      return { ok: false, error: "not_provided" };
+    } catch (e) {
+      lastErr = String(e?.message || "").includes("abort") ? "timeout" : "blocked";
+    }
+  }
+  return { ok: false, error: lastErr };
+}
 
 function isAuthorized(request, url, env) {
   const secret = env.PORTAL_PASSWORD;
@@ -213,7 +578,10 @@ const HTML_PAGE = `<!doctype html>
   input[type=checkbox]{width:auto;margin-left:6px;transform:scale(1.15)}
   button{background:#238636;border-color:#2ea043;cursor:pointer;font-weight:600;margin-top:12px}
   button.sec{background:#21262d;border-color:#30363d;width:auto;margin:0;padding:8px 14px;font-size:13px}
-  button.del{background:#b62324;border-color:#da3633;width:auto;margin:0;padding:6px 12px}
+  button.edit{background:#1f6feb;border-color:#388bfd;width:auto;margin:0;padding:6px 12px;font-size:13px}
+  button.del{background:#b62324;border-color:#da3633;width:auto;margin:0;padding:6px 12px;font-size:13px}
+  button.chk{background:#21262d;border-color:#30363d;width:auto;margin:0;padding:6px 9px;font-size:13px}
+  button:disabled{opacity:.55;cursor:wait}
   .row{display:flex;gap:10px;flex-wrap:wrap}
   .row>div{flex:1;min-width:180px}
   .checks{display:flex;gap:18px;flex-wrap:wrap;margin-top:10px;align-items:center}
@@ -222,13 +590,25 @@ const HTML_PAGE = `<!doctype html>
   .prof{background:#0d1117;border:1px solid #30363d;border-radius:12px;padding:10px 14px;cursor:pointer;display:flex;align-items:center;gap:8px;width:auto;margin:0;font-weight:500;color:#e6edf3}
   .prof.active{background:#1f6feb;border-color:#388bfd;color:#fff}
   .count{background:rgba(255,255,255,.14);border-radius:999px;padding:1px 7px;font-size:12px}
-  .item{display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-bottom:1px solid #21262d;gap:12px}
+  .item{display:flex;justify-content:space-between;align-items:center;padding:12px 0;border-bottom:1px solid #21262d;gap:12px}
   .item:last-child{border-bottom:none}
+  .info{flex:1;min-width:0}
+  .actions{display:flex;gap:6px;align-items:center;flex-shrink:0}
   .badge{display:inline-block;padding:2px 8px;border-radius:999px;background:#1f6feb;font-size:11px;margin-right:4px}
   .pbadge{display:inline-block;padding:2px 8px;border-radius:999px;background:#30363d;font-size:11px;margin-right:4px;color:#c9d1d9}
-  .muted{color:#8b949e;font-size:13px}
-  .hide{display:none}
+  .exp{font-size:12px;margin-top:4px;display:inline-block;padding:2px 8px;border-radius:6px;background:#21262d;color:#8b949e}
+  .exp.ok{background:rgba(46,160,67,.16);color:#3fb950}
+  .exp.warn{background:rgba(210,153,34,.18);color:#d29922}
+  .exp.bad{background:rgba(248,81,73,.18);color:#f85149}
+  .exp.info{background:rgba(56,139,253,.14);color:#79c0ff}
+  .muted{color:#8b949e;font-size:13px;margin-top:3px}
+  .hide{display:none!important}
   .headRow{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+  .modalBg{position:fixed;inset:0;background:rgba(0,0,0,.72);display:flex;align-items:flex-start;justify-content:center;padding:16px;overflow-y:auto;z-index:99}
+  .modal{background:#161b22;border:1px solid #30363d;border-radius:14px;padding:18px;width:100%;max-width:560px;margin:24px auto}
+  .modalBtns{display:flex;gap:10px;margin-top:16px}
+  .modalBtns button{margin-top:0}
+  .modalBtns button.cancel{background:#21262d;border-color:#30363d;width:auto;padding:10px 20px}
 </style>
 </head>
 <body>
@@ -314,8 +694,95 @@ const HTML_PAGE = `<!doctype html>
     </div>
 
     <div class="card">
-      <h2 id="listTitle">القوائم المحفوظة</h2>
+      <div class="headRow" style="margin-bottom:6px">
+        <h2 id="listTitle" style="margin:0">القوائم المحفوظة</h2>
+        <button class="sec" id="chkAllBtn" onclick="checkAllExpiry()">🔄 فحص الصلاحية للكل</button>
+      </div>
+      <div id="chkMsg" class="muted" style="margin-bottom:6px"></div>
       <div id="list"></div>
+    </div>
+  </div>
+
+  <!-- Edit Modal -->
+  <div id="editModal" class="modalBg hide" onclick="if(event.target===this)closeEdit()">
+    <div class="modal">
+      <div class="headRow">
+        <h2>✏️ تعديل القائمة <span id="ed_type_badge" class="badge"></span></h2>
+        <button class="sec" onclick="closeEdit()">✕</button>
+      </div>
+      <input type="hidden" id="ed_id" />
+      <input type="hidden" id="ed_type" />
+      <div class="row">
+        <div>
+          <label>اسم القائمة</label>
+          <input id="ed_name" />
+        </div>
+        <div>
+          <label>البروفايل</label>
+          <select id="ed_profile"></select>
+        </div>
+      </div>
+
+      <div id="ed_f_xtream" class="hide">
+        <div class="row">
+          <div><label>Server URL</label><input id="ed_xt_server" dir="ltr" /></div>
+          <div><label>Username</label><input id="ed_xt_user" dir="ltr" /></div>
+          <div><label>Password</label><input id="ed_xt_pass" dir="ltr" /></div>
+        </div>
+        <label>EPG URL (اختياري)</label><input id="ed_xt_epg" dir="ltr" />
+        <div class="checks">
+          <label><input id="ed_xt_live" type="checkbox" /> Live (بث مباشر)</label>
+          <label><input id="ed_xt_movies" type="checkbox" /> Movies (أفلام)</label>
+          <label><input id="ed_xt_series" type="checkbox" /> Series (مسلسلات)</label>
+        </div>
+      </div>
+
+      <div id="ed_f_m3u" class="hide">
+        <label>رابط M3U / M3U8</label><input id="ed_m3u_url" dir="ltr" />
+        <label>EPG URL (اختياري)</label><input id="ed_m3u_epg" dir="ltr" />
+      </div>
+
+      <div id="ed_f_m3u_file" class="hide">
+        <label>استبدال ملف M3U (اختياري — اتركه فارغاً للإبقاء على الملف الحالي)</label>
+        <input id="ed_m3u_file" type="file" accept=".m3u,.m3u8,.txt" />
+      </div>
+
+      <div id="ed_f_stalker" class="hide">
+        <div class="row">
+          <div><label>Portal URL</label><input id="ed_st_url" dir="ltr" /></div>
+          <div><label>MAC Address</label><input id="ed_st_mac" dir="ltr" /></div>
+        </div>
+        <div class="row">
+          <div><label>Serial Number (اختياري)</label><input id="ed_st_sn" dir="ltr" /></div>
+          <div><label>Login (اختياري)</label><input id="ed_st_login" dir="ltr" /></div>
+          <div><label>Password (اختياري)</label><input id="ed_st_pass" dir="ltr" /></div>
+        </div>
+        <div class="row">
+          <div><label>Device ID (اختياري)</label><input id="ed_st_d1" dir="ltr" /></div>
+          <div><label>Device ID 2 (اختياري)</label><input id="ed_st_d2" dir="ltr" /></div>
+          <div><label>Signature (اختياري)</label><input id="ed_st_sig" dir="ltr" /></div>
+        </div>
+        <div class="checks">
+          <label><input id="ed_st_live" type="checkbox" /> Live (بث مباشر)</label>
+          <label><input id="ed_st_movies" type="checkbox" /> Movies (أفلام)</label>
+          <label><input id="ed_st_series" type="checkbox" /> Series (مسلسلات)</label>
+        </div>
+      </div>
+
+      <div class="row">
+        <div><label>User-Agent (اختياري)</label><input id="ed_ua" dir="ltr" /></div>
+        <div><label>Referer (اختياري)</label><input id="ed_ref" dir="ltr" /></div>
+      </div>
+      <label>تاريخ الانتهاء يدوياً (اختياري — اتركه فارغاً للفحص التلقائي)</label>
+      <input id="ed_exp" placeholder="مثال: 2027-05-15" dir="ltr" />
+      <div class="muted" style="margin-top:8px">
+        التعديلات تُحفظ فوراً في كلاود فلير. (لتطبيق التعديل على قائمة مُزامنة مسبقاً داخل التطبيق اضغط «إعادة تعيين المتزامنة» ثم «مزامنة الآن».)
+      </div>
+      <div id="ed_msg" style="margin-top:8px;font-size:13px;color:#f85149"></div>
+      <div class="modalBtns">
+        <button id="ed_save_btn" onclick="saveEdit()">حفظ التعديلات</button>
+        <button class="cancel" onclick="closeEdit()">إلغاء</button>
+      </div>
     </div>
   </div>
 
@@ -324,7 +791,7 @@ const tokenInput = document.getElementById('token');
 tokenInput.value = localStorage.getItem('owntv_portal_token') || '';
 let allProfiles = [];
 let allPlaylists = [];
-let selectedProfile = null; // null = default/all
+let selectedProfile = null;
 
 function toggleFields() {
   const t = document.getElementById('type').value;
@@ -399,6 +866,59 @@ function renderProfiles() {
     ? 'القوائم المحفوظة في: ' + selectedProfile.name
     : 'جميع القوائم المحفوظة';
 }
+
+function parseDaysLeft(val) {
+  const s = String(val || '').trim();
+  if (!s) return null;
+  let d = null;
+  if (/^\\d{4}-\\d{2}-\\d{2}/.test(s)) {
+    d = new Date(s.slice(0, 10) + 'T00:00:00Z');
+  } else {
+    const m = s.match(/^(\\d{1,2})[./-](\\d{1,2})[./-](\\d{4})/);
+    if (m) d = new Date(\`\${m[3]}-\${m[2].padStart(2,'0')}-\${m[1].padStart(2,'0')}T00:00:00Z\`);
+    else {
+      const t = Date.parse(s);
+      if (!isNaN(t)) d = new Date(t);
+    }
+  }
+  if (!d || isNaN(d.getTime())) return null;
+  return Math.ceil((d.getTime() - Date.now()) / 86400000);
+}
+
+function renderExpiryBadge(p) {
+  const val = String(p.expDate || '').trim();
+  const src = p.expSource === 'manual' ? ' (يدوي)' : (p.expSource === 'app' ? ' (من التطبيق)' : '');
+  if (val.toLowerCase() === 'unlimited') {
+    return \`<div class="exp info">♾️ غير محدود\${src}</div>\`;
+  }
+  if (val) {
+    const days = parseDaysLeft(val);
+    if (days !== null) {
+      if (days < 0) return \`<div class="exp bad">⛔ منتهي: \${esc(val)} (منذ \${Math.abs(days)} يوم)\${src}</div>\`;
+      if (days <= 14) return \`<div class="exp warn">⚠️ ينتهي: \${esc(val)} (متبقي \${days} يوم)\${src}</div>\`;
+      return \`<div class="exp ok">📅 ينتهي: \${esc(val)} (متبقي \${days} يوم)\${src}</div>\`;
+    }
+    return \`<div class="exp ok">📅 الصلاحية: \${esc(val)}\${src}</div>\`;
+  }
+  if (p.type === 'm3u' || p.type === 'm3u_file') {
+    return '';
+  }
+  if (p.expError) {
+    const map = {
+      timeout: 'انتهى وقت الاتصال بالسيرفر',
+      blocked: 'السيرفر رفض فحص كلاود فلير',
+      auth_failed: 'فشل تسجيل الدخول للسيرفر',
+      not_provided: 'السيرفر لا يُرجع تاريخ الانتهاء',
+      unreachable: 'تعذّر الوصول للسيرفر',
+      missing_creds: 'بيانات الدخول غير مكتملة',
+      invalid_response: 'رد غير معروف من السيرفر',
+    };
+    const reason = map[p.expError] || p.expError;
+    return \`<div class="exp">❓ الصلاحية: \${esc(reason)}</div>\`;
+  }
+  return \`<div class="exp">⏳ اضغط 🔄 لفحص الصلاحية</div>\`;
+}
+
 function renderPlaylists() {
   const el = document.getElementById('list');
   const items = selectedProfile
@@ -413,19 +933,187 @@ function renderPlaylists() {
     const scope = (p.type === 'xtream' || p.type === 'stalker')
       ? \`<div class="muted">\${p.live !== false ? 'Live ✓ ' : ''}\${p.movies ? 'Movies ✓ ' : ''}\${p.series ? 'Series ✓' : ''}</div>\`
       : '';
+    const checkBtn = (p.type === 'xtream' || p.type === 'stalker')
+      ? \`<button class="chk" title="فحص الصلاحية" onclick="checkOneExpiry('\${esc(p.id)}', this)">🔄</button>\`
+      : '';
     return \`
       <div class="item">
-        <div>
-          <strong>\${esc(p.name)}</strong>
-          <span class="badge">\${esc(p.type)}</span>
-          \${profTag}
+        <div class="info">
+          <div>
+            <strong>\${esc(p.name)}</strong>
+            <span class="badge">\${esc(p.type)}</span>
+            \${profTag}
+          </div>
+          \${renderExpiryBadge(p)}
           \${scope}
         </div>
-        <button class="del" onclick="del('\${esc(p.id)}')">حذف</button>
+        <div class="actions">
+          \${checkBtn}
+          <button class="edit" onclick="openEdit('\${esc(p.id)}')">تعديل</button>
+          <button class="del" onclick="del('\${esc(p.id)}')">حذف</button>
+        </div>
       </div>\`;
   }).join('');
 }
-function esc(s){return String(s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+
+function esc(s){return String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+
+function openEdit(id) {
+  const p = allPlaylists.find(x => x.id === id);
+  if (!p) return;
+  document.getElementById('ed_id').value = p.id;
+  document.getElementById('ed_type').value = p.type;
+  document.getElementById('ed_type_badge').textContent = p.type;
+  document.getElementById('ed_name').value = p.name || '';
+  document.getElementById('ed_ua').value = p.userAgent || '';
+  document.getElementById('ed_ref').value = p.httpReferer || '';
+  document.getElementById('ed_exp').value = p.expSource === 'manual' ? (p.expDate || '') : '';
+  document.getElementById('ed_msg').textContent = '';
+
+  const profSel = document.getElementById('ed_profile');
+  const opts = ['<option value="">البروفايل النشط (الافتراضي)</option>'];
+  for (const pr of allProfiles) {
+    const sel = Number(p.profileId) === pr.id ? 'selected' : '';
+    opts.push(\`<option value="\${pr.id}" \${sel}>\${esc(pr.name)}</option>\`);
+  }
+  profSel.innerHTML = opts.join('');
+
+  for (const k of ['xtream','m3u','m3u_file','stalker']) {
+    document.getElementById('ed_f_' + k).classList.toggle('hide', k !== p.type);
+  }
+  if (p.type === 'xtream') {
+    document.getElementById('ed_xt_server').value = p.server || '';
+    document.getElementById('ed_xt_user').value = p.username || '';
+    document.getElementById('ed_xt_pass').value = p.password || '';
+    document.getElementById('ed_xt_epg').value = p.epgUrl || '';
+    document.getElementById('ed_xt_live').checked = p.live !== false;
+    document.getElementById('ed_xt_movies').checked = p.movies !== false;
+    document.getElementById('ed_xt_series').checked = p.series !== false;
+  } else if (p.type === 'm3u') {
+    document.getElementById('ed_m3u_url').value = p.url || '';
+    document.getElementById('ed_m3u_epg').value = p.epgUrl || '';
+  } else if (p.type === 'm3u_file') {
+    document.getElementById('ed_m3u_file').value = '';
+  } else if (p.type === 'stalker') {
+    document.getElementById('ed_st_url').value = p.portalUrl || '';
+    document.getElementById('ed_st_mac').value = p.mac || '';
+    document.getElementById('ed_st_sn').value = p.serialNumber || '';
+    document.getElementById('ed_st_login').value = p.login || '';
+    document.getElementById('ed_st_pass').value = p.password || '';
+    document.getElementById('ed_st_d1').value = p.deviceId || '';
+    document.getElementById('ed_st_d2').value = p.deviceId2 || '';
+    document.getElementById('ed_st_sig').value = p.signature || '';
+    document.getElementById('ed_st_live').checked = p.live !== false;
+    document.getElementById('ed_st_movies').checked = Boolean(p.movies);
+    document.getElementById('ed_st_series').checked = Boolean(p.series);
+  }
+  document.getElementById('editModal').classList.remove('hide');
+}
+
+function closeEdit() {
+  document.getElementById('editModal').classList.add('hide');
+}
+
+async function saveEdit() {
+  const id = document.getElementById('ed_id').value;
+  const type = document.getElementById('ed_type').value;
+  const pidRaw = document.getElementById('ed_profile').value;
+  const pid = pidRaw ? Number(pidRaw) : null;
+  const prof = pid ? allProfiles.find(pr => pr.id === pid) : null;
+
+  const payload = {
+    type,
+    name: document.getElementById('ed_name').value.trim(),
+    profileId: pid,
+    profileName: prof ? prof.name : '',
+    userAgent: document.getElementById('ed_ua').value.trim(),
+    httpReferer: document.getElementById('ed_ref').value.trim(),
+    manualExpiry: document.getElementById('ed_exp').value.trim(),
+  };
+  if (type === 'xtream') {
+    payload.server = document.getElementById('ed_xt_server').value.trim();
+    payload.username = document.getElementById('ed_xt_user').value.trim();
+    payload.password = document.getElementById('ed_xt_pass').value.trim();
+    payload.epgUrl = document.getElementById('ed_xt_epg').value.trim();
+    payload.live = document.getElementById('ed_xt_live').checked;
+    payload.movies = document.getElementById('ed_xt_movies').checked;
+    payload.series = document.getElementById('ed_xt_series').checked;
+  } else if (type === 'm3u') {
+    payload.url = document.getElementById('ed_m3u_url').value.trim();
+    payload.epgUrl = document.getElementById('ed_m3u_epg').value.trim();
+  } else if (type === 'm3u_file') {
+    const f = document.getElementById('ed_m3u_file').files[0];
+    if (f) payload.fileContent = await f.text();
+  } else if (type === 'stalker') {
+    payload.portalUrl = document.getElementById('ed_st_url').value.trim();
+    payload.mac = document.getElementById('ed_st_mac').value.trim();
+    payload.serialNumber = document.getElementById('ed_st_sn').value.trim();
+    payload.login = document.getElementById('ed_st_login').value.trim();
+    payload.password = document.getElementById('ed_st_pass').value.trim();
+    payload.deviceId = document.getElementById('ed_st_d1').value.trim();
+    payload.deviceId2 = document.getElementById('ed_st_d2').value.trim();
+    payload.signature = document.getElementById('ed_st_sig').value.trim();
+    payload.live = document.getElementById('ed_st_live').checked;
+    payload.movies = document.getElementById('ed_st_movies').checked;
+    payload.series = document.getElementById('ed_st_series').checked;
+  }
+
+  const btn = document.getElementById('ed_save_btn');
+  btn.disabled = true;
+  btn.textContent = 'جارٍ الحفظ...';
+  try {
+    const r = await fetch('/api/playlists/' + encodeURIComponent(id), {
+      method: 'PUT',
+      headers: headers(),
+      body: JSON.stringify(payload),
+    });
+    if (!r.ok) {
+      document.getElementById('ed_msg').textContent = 'فشل حفظ التعديلات';
+      return;
+    }
+    closeEdit();
+    await refreshAll(false);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'حفظ التعديلات';
+  }
+}
+
+async function checkOneExpiry(id, btn) {
+  if (btn) { btn.disabled = true; btn.textContent = '…'; }
+  try {
+    await fetch('/api/playlists/' + encodeURIComponent(id) + '/check-expiry', {
+      method: 'POST',
+      headers: headers(),
+    });
+    await refreshAll(false);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '🔄'; }
+  }
+}
+
+async function checkAllExpiry() {
+  const btn = document.getElementById('chkAllBtn');
+  const msg = document.getElementById('chkMsg');
+  btn.disabled = true;
+  msg.textContent = 'جارٍ فحص الصلاحية لجميع القوائم...';
+  try {
+    const r = await fetch('/api/playlists/check-expiry', {
+      method: 'POST',
+      headers: headers(),
+      body: JSON.stringify({}),
+    });
+    if (r.ok) {
+      msg.textContent = 'اكتمل فحص الصلاحية.';
+      await refreshAll(false);
+    } else {
+      msg.textContent = 'تعذّر فحص الصلاحية.';
+    }
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 async function addPlaylist() {
   const type = document.getElementById('type').value;
   const payload = {
@@ -468,6 +1156,7 @@ async function addPlaylist() {
   await refreshAll(false);
 }
 async function del(id) {
+  if (!confirm('متأكد من حذف هذه القائمة؟')) return;
   await fetch('/api/playlists/' + encodeURIComponent(id), { method:'DELETE', headers: headers() });
   await refreshAll(false);
 }
