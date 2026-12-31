@@ -17,6 +17,216 @@
 1	app/src/main/java/tv/own/owntv/features/customize/CustomizeScreen.kt	hid:${entry.key}
 1	app/src/main/java/tv/own/owntv/features/customize/CustomizeViewModel.kt	Custom
 1	app/src/main/java/tv/own/owntv/features/customize/MoveToCategoryDialog.kt	new
+1	app/src/main/java/tv/own/owntv/features/live/LiveViewModel.kt	×${g.playlistCount}
+6	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	\0
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	4k
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	8k
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	Netflix
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	Netflix أفلام
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	Netflix مسلسلات
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	SSC Sports
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	[\\u064B-\\u065F\\u0670\\u0640]
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	[^\\p{L}\\p{N}\\s]
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	\\b(20\\d{2}|19\\d{2})\\b
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	\\s+
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	\\s{2,}
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	^[\\s|:•►▸★☆◆◇»«\\-_/~]+|[\\s|:•►▸★☆◆◇»«\\-_/~]+$
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	^\\s*[|\\[({][^\\]|)}]{1,10}[\\]|)}]\\s*
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	_
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	actualites
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	aflam
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	all
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	animation
+3	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	anime
+2	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	ar
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	arab
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	arabic
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	backup
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	beIN Sports
+2	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	bein
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	best
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	bollywood
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	cartoon
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	cartoons
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	cat_$fallbackKey
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	ch
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	channel
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	channels
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	children
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	cinema
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	dessin
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	doc
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	docs
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	documentaire
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	documentaries
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	documentary
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	drama
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	dub
+2	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	en
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	enfants
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	eng
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	english
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	extra
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	fhd
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	film
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	films
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	football
+2	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	fr
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	fra
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	francais
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	french
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	full
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	h264
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	h265
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	hd
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	hevc
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	hi
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	hindi
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	hq
+2	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	in
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	indian
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	info
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	islam
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	islamic
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	kid
+2	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	kids
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	kids_movies
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	kids_series
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	live
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	live_${langPrefix.first}
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	live_bein
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	live_doc
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	live_islamic
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	live_news
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	live_sports
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	live_ssc
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	low
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	max
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	merged:
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	movie
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	movies
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	movies_$year
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	movies_${langPrefix.first}
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	movies_${langPrefix.first}_$year
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	multi
+2	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	netflix
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	netflix_movies
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	netflix_series
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	new
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	news
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	plus
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	pro
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	quran
+3	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	ramadan
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	ramadan_$year
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	raw
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	religion
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	religious
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	sd
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	serie
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	series
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	series_$year
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	series_${langPrefix.first}
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	series_${langPrefix.first}_$year
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	show
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	shows
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	soccer
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	sport
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	sports
+2	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	ssc
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	sub
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	séries
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	top
+2	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	tr
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	tur
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	turkish
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	tv
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	tvshows
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	uhd
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	vip
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	vod
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	أجنبي
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	أخبار
+2	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	أطفال وكرتون
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	أفلام $year
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	أفلام ${langPrefix.second}
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	أفلام ${langPrefix.second} $year
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	أفلام أطفال وكرتون
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	أنمي
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	إسلامية وقرآن
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	اجنبي
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	اجنبيه
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	اخبار
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	اخباريه
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	اسلامي
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	اسلاميه
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	اطفال
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	افلام
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	الاخبار
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	التركيه
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	العربي
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	العربيه
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	الفرنسيه
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	الوثائقيه
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	امريكي
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	انجليزي
+2	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	انمي
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	بوليوود
+2	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	تركي
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	تركيه
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	خليجي
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	دراما
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	ديني
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	دينيه
+3	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	رمضان
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	رمضان $year
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	رياضة
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	رياضه
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	رياضي
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	رياضيه
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	سينما
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	شامي
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	طفل
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	عرب
+2	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	عربي
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	عربيه
+2	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	فرنسي
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	فرنسيه
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	فيلم
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	قران
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	كرتون
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	كوره
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	مباريات
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	مسلسل
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	مسلسلات
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	مسلسلات $year
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	مسلسلات ${langPrefix.second}
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	مسلسلات ${langPrefix.second} $year
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	مصر
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	مصري
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	مغربي
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	نتفلكس
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	نتفليكس
+2	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	هندي
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	هنديه
+2	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	وثائقي
+1	app/src/main/java/tv/own/owntv/features/merged/CategoryMerger.kt	وثائقيه
+1	app/src/main/java/tv/own/owntv/features/movies/MovieViewModel.kt	×${g.playlistCount}
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalConfig.kt	avatarId
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalConfig.kt	id
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalConfig.kt	isKids
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalConfig.kt	name
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalConfig.kt	profiles
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalConfig.kt	rev
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalStore.kt	portal_hash_map_json
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalStore.kt	portal_source_map_json
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalSync.kt	Empty response
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalSync.kt	Failed deleting removed portal source id=${src.id}: ${it.message}
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalSync.kt	Failed replacing edited portal source id=${existingSource.id}: ${it.message}
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalSync.kt	Import failed for private portal item id=${item.id}: ${err.message}
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalSync.kt	No portal URL configured
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalSync.kt	Removed $deleted playlist(s) deleted on private portal
+1	app/src/main/java/tv/own/owntv/features/series/SeriesViewModel.kt	×${g.playlistCount}
 8	app/src/main/java/tv/own/owntv/features/settings/DnsSettingsScreen.kt	\0
 1	app/src/main/java/tv/own/owntv/features/settings/DnsSettingsScreen.kt	${cfg.host}$p
 1	app/src/main/java/tv/own/owntv/features/settings/DnsSettingsScreen.kt	:${cfg.port}
@@ -35,6 +245,8 @@
 1	app/src/main/java/tv/own/owntv/features/settings/VideoPlayerSettingsScreen.kt	#FFEB3B
 2	app/src/main/java/tv/own/owntv/features/settings/VideoPlayerSettingsScreen.kt	#FFFFFF
 1	app/src/main/java/tv/own/owntv/features/shell/components/MediaDetailsScreen.kt	\0
+1	app/src/main/java/tv/own/owntv/player/PlayerHud.kt	+${mins}:00 ⏩
+1	app/src/main/java/tv/own/owntv/player/PlayerHud.kt	⏪ -${mins}:00
 1	app/src/main/java/tv/own/owntv/ui/components/ColorPicker.kt	#%06X
 1	app/src/main/java/tv/own/owntv/ui/components/TextInputDialog.kt	\0
 1	app/src/main/java/tv/own/owntv/ui/components/TvImeMetrics.kt	$trigger visible=${next.visible} source=${next.source} displayH=$displayHeight

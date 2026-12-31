@@ -710,6 +710,9 @@ class LiveViewModel(
      * keeps the previous profile's edits for a moment after a switch, and a rail built from either
      * lacks the profile's custom categories and shows its hidden ones.
      */
+    @Volatile
+    private var mergedGroups: Map<String, tv.own.owntv.features.merged.MergedCategoryGroup> = emptyMap()
+
     private val railSnapshot: StateFlow<RailBuild> = ctx
         .flatMapLatest { c ->
             if (c.profileId < 0) flowOf(RailBuild(null, LiveBuiltIns(), defaultRail))
@@ -725,24 +728,49 @@ class LiveViewModel(
                 // The categories follow the sort chip too (A–Z by shown name, custom categories
                 // included); a category the user moved keeps its place in either sort. Custom categories
                 // ride the SAME customization keys, so renames/hides/reorders apply to them too.
-                val visibleCats = if (adultPolicy.enabled) cats.filterNot { adultPolicy.isAdultCategory(it.name) } else cats
+                val visibleCats = if (adultPolicy.enabled) cats.filterNot { adultPolicy.isAdultCategory(it.name, it.sourceId) } else cats
                 val folders = visibleCats.railCategories(
                     cust,
                     kids = profile?.isKids == true,
                     alphabetical = sort == SettingsRepository.SortMode.ALPHA,
                 ).filterNot { adultPolicy.enabled && adultPolicy.isAdultCategory(it.displayName) }
-                val multiSourceNames = c.sourceNames.takeIf { it.size > 1 }.orEmpty()
-                val categoriesById = cats.associateBy { it.id }
-                RailBuild(c, builtIns, railWithCatchup(catchupCount > 0, builtIns) + folders.map { e ->
-                    LiveRailItem(
-                        key = e.categoryId?.let { LiveKey.Folder(it) } ?: LiveKey.Custom(e.customId!!),
-                        title = e.displayName, locked = e.locked, sealed = e.sealed,
-                        providerName = e.categoryId
-                            ?.let(categoriesById::get)
-                            ?.sourceId
-                            ?.let(multiSourceNames::get),
+                if (c.sourceIds.size > 1) {
+                    val visibleIds = folders.mapNotNullTo(HashSet()) { it.categoryId }
+                    val unhiddenCats = visibleCats.filter { it.id in visibleIds }
+                    val merged = tv.own.owntv.features.merged.CategoryMerger.merge(unhiddenCats)
+                    mergedGroups = merged.associateBy { it.mergedKey }
+                    val userCustom = folders.filter { it.customId != null }.map { e ->
+                        LiveRailItem(
+                            key = LiveKey.Custom(e.customId!!),
+                            title = e.displayName, locked = e.locked, sealed = e.sealed,
+                        )
+                    }
+                    RailBuild(
+                        c,
+                        builtIns,
+                        railWithCatchup(catchupCount > 0, builtIns) + userCustom + merged.map { g ->
+                            LiveRailItem(
+                                key = LiveKey.Custom(g.mergedKey),
+                                title = g.title,
+                                providerName = if (g.playlistCount > 1) "×${g.playlistCount}" else null,
+                            )
+                        },
                     )
-                })
+                } else {
+                    mergedGroups = emptyMap()
+                    val multiSourceNames = c.sourceNames.takeIf { it.size > 1 }.orEmpty()
+                    val categoriesById = cats.associateBy { it.id }
+                    RailBuild(c, builtIns, railWithCatchup(catchupCount > 0, builtIns) + folders.map { e ->
+                        LiveRailItem(
+                            key = e.categoryId?.let { LiveKey.Folder(it) } ?: LiveKey.Custom(e.customId!!),
+                            title = e.displayName, locked = e.locked, sealed = e.sealed,
+                            providerName = e.categoryId
+                                ?.let(categoriesById::get)
+                                ?.sourceId
+                                ?.let(multiSourceNames::get),
+                        )
+                    })
+                }
             }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), RailBuild(null, LiveBuiltIns(), defaultRail))
@@ -953,12 +981,21 @@ class LiveViewModel(
      * query. Only collected while the categories are on screen.
      */
     val railCounts: StateFlow<Map<LiveKey, Int>> = combine(ctx, hiddenCategoryIds, railItems, sealedCategoryIds) { c, hidden, items, sealed ->
-            val single = items.filter { it.key !is LiveKey.Folder }.map { item ->
+            val single = items.filter { it.key !is LiveKey.Folder && !(it.key is LiveKey.Custom && tv.own.owntv.features.merged.CategoryMerger.isMergedKey(it.key.id)) }.map { item ->
                 countFlow(item.key, c, hidden, sealed).map { mapOf(item.key to it) }
             }
+            val mergedNow = mergedGroups
             // A sealed folder shows no count: how many channels it holds is the lock's business.
             val folders = channelDao.observeCountsByCategory(c.sourceIds.ifEmpty { listOf(-1L) })
-                .map { rows -> rows.filter { it.categoryId !in sealed }.associate { LiveKey.Folder(it.categoryId) as LiveKey to it.itemCount } }
+                .map { rows ->
+                    val byCatId = rows.associate { it.categoryId to it.itemCount }
+                    val out = LinkedHashMap<LiveKey, Int>(rows.size + mergedNow.size)
+                    rows.filter { it.categoryId !in sealed }.forEach { out[LiveKey.Folder(it.categoryId)] = it.itemCount }
+                    mergedNow.forEach { (mk, g) ->
+                        out[LiveKey.Custom(mk)] = g.categoryIds.filter { it !in sealed }.sumOf { byCatId[it] ?: 0 }
+                    }
+                    out
+                }
             combine(single + folders) { parts -> parts.fold(emptyMap<LiveKey, Int>()) { acc, m -> acc + m } }.throttleLatest()
         }
         .flatMapLatest { it }
@@ -1460,7 +1497,19 @@ class LiveViewModel(
         val adult = cs.adultPolicy
         val catNames = liveCategoryNames.value
         return withContext(Dispatchers.IO) {
-            customCategoryDao.snapshotChannels(c.profileId, key.id, c.sourceIds.ifEmpty { listOf(-1L) }, sortMode.value == SettingsRepository.SortMode.ALPHA, ZAP_LIST_LIMIT)
+            if (tv.own.owntv.features.merged.CategoryMerger.isMergedKey(key.id)) {
+                val catIdSet = mergedGroups[key.id]?.categoryIds?.toHashSet().orEmpty()
+                if (catIdSet.isEmpty()) emptyList()
+                else {
+                    val alpha = sortMode.value == SettingsRepository.SortMode.ALPHA
+                    channelDao.allForSources(c.sourceIds.ifEmpty { listOf(-1L) }, ZAP_LIST_LIMIT * 2)
+                        .filter { it.categoryId in catIdSet }
+                        .let { list -> if (alpha) list.sortedBy { it.nameKey } else list }
+                        .take(ZAP_LIST_LIMIT)
+                }
+            } else {
+                customCategoryDao.snapshotChannels(c.profileId, key.id, c.sourceIds.ifEmpty { listOf(-1L) }, sortMode.value == SettingsRepository.SortMode.ALPHA, ZAP_LIST_LIMIT)
+            }
         }
             .filter {
                 isChannelVisible(it, cs.cust, cs.hiddenCats, key) &&
@@ -2475,17 +2524,27 @@ class LiveViewModel(
     }
 
     private fun pagingSource(key: LiveKey, c: Ctx, query: String, sort: SettingsRepository.SortMode): PagingSource<Int, ChannelEntity> =
-        livePagingSource(
-            key = key,
-            profileId = c.profileId,
-            sourceIds = c.sourceIds,
-            query = query,
-            sort = sort,
-            channelDao = channelDao,
-            customCategoryDao = customCategoryDao,
-            contextKey = { folderContextKeys.value[it] },
-            hasManualOrder = { it in orderedContexts.value },
-        )
+        if (key is LiveKey.Custom && tv.own.owntv.features.merged.CategoryMerger.isMergedKey(key.id)) {
+            val catIds = mergedGroups[key.id]?.categoryIds.orEmpty().ifEmpty { listOf(-1L) }
+            if (query.isBlank()) {
+                if (sort == SettingsRepository.SortMode.ALPHA) channelDao.pagingByCategoryIdsAlpha(catIds)
+                else channelDao.pagingByCategoryIds(catIds)
+            } else {
+                channelDao.searchInCategoryIds(nameKeyOf(query), catIds)
+            }
+        } else {
+            livePagingSource(
+                key = key,
+                profileId = c.profileId,
+                sourceIds = c.sourceIds,
+                query = query,
+                sort = sort,
+                channelDao = channelDao,
+                customCategoryDao = customCategoryDao,
+                contextKey = { folderContextKeys.value[it] },
+                hasManualOrder = { it in orderedContexts.value },
+            )
+        }
 
     fun enterMoveMode(channel: ChannelEntity, key: LiveKey) {
         viewModelScope.launch {
@@ -2553,7 +2612,12 @@ class LiveViewModel(
     }
 
     private fun countFlow(key: LiveKey, c: Ctx, hiddenCats: Set<Long>, sealedCats: Set<Long>): Flow<Int> =
-        liveCountFlow(key, c.profileId, c.sourceIds, hiddenCats, channelDao, customCategoryDao, sealedCats)
+        if (key is LiveKey.Custom && tv.own.owntv.features.merged.CategoryMerger.isMergedKey(key.id)) {
+            val catIds = mergedGroups[key.id]?.categoryIds.orEmpty().filter { it !in sealedCats }.ifEmpty { listOf(-1L) }
+            channelDao.countByCategoryIds(catIds)
+        } else {
+            liveCountFlow(key, c.profileId, c.sourceIds, hiddenCats, channelDao, customCategoryDao, sealedCats)
+        }
 
     internal companion object {
         const val ENGINE_TAG = "LiveEngine"

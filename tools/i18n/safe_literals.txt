@@ -442,7 +442,6 @@
 1	log	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalSync.kt	Content-Type
 1	log	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalSync.kt	DELETE FROM `profile_source` WHERE `profileId` = $pid
 1	log	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalSync.kt	DELETE FROM `profiles` WHERE `id` = $pid
-1	log	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalSync.kt	Failed importing private portal item id=${item.id} name=${item.name}
 1	log	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalSync.kt	Failed merging phantom profiles: ${it.message}
 1	protocol	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalSync.kt	HTTP ${resp.code}
 1	log	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalSync.kt	INSERT OR IGNORE INTO `profile_source` (`profileId`, `sourceId`)

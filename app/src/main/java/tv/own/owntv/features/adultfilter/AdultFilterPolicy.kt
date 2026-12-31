@@ -306,10 +306,11 @@ data class AdultFilterPolicy(
  * never re-run regex matching on the same channel/category strings.
  */
 object AdultFilterCache {
-    private const val MAX_ENTRIES_PER_PLAYLIST = 8_192
+    private const val MAX_ENTRIES_PER_PLAYLIST = 1_500
+    private const val MAX_PLAYLIST_BUCKETS = 8
 
     private class PlaylistBucket(val policyKey: Int) {
-        val entries = ConcurrentHashMap<String, Boolean>()
+        val entries = ConcurrentHashMap<Int, Boolean>()
     }
 
     private val buckets = ConcurrentHashMap<Long, PlaylistBucket>()
@@ -319,13 +320,18 @@ object AdultFilterCache {
         val bucket = if (existing != null && existing.policyKey == policyKey) {
             existing
         } else {
+            if (buckets.size >= MAX_PLAYLIST_BUCKETS) {
+                buckets.clear()
+            }
             PlaylistBucket(policyKey).also { buckets[sourceId] = it }
         }
-        bucket.entries[itemKey]?.let { return it }
+        val compactKey = itemKey.hashCode()
+        bucket.entries[compactKey]?.let { return it }
         val result = compute()
-        if (bucket.entries.size < MAX_ENTRIES_PER_PLAYLIST) {
-            bucket.entries[itemKey] = result
+        if (bucket.entries.size >= MAX_ENTRIES_PER_PLAYLIST) {
+            bucket.entries.clear()
         }
+        bucket.entries[compactKey] = result
         return result
     }
 

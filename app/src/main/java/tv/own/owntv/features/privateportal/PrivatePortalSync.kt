@@ -1,6 +1,8 @@
 package tv.own.owntv.features.privateportal
 
 import android.util.Log
+import androidx.room.execSQL
+import androidx.room.useWriterConnection
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -15,11 +17,13 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import androidx.room.execSQL
-import androidx.room.useWriterConnection
 import tv.own.owntv.core.database.OwnTVDatabase
 import tv.own.owntv.core.database.dao.ProfileDao
+import tv.own.owntv.core.database.dao.SourceDao
 import tv.own.owntv.core.database.entity.ProfileEntity
+import tv.own.owntv.core.database.entity.SourceEntity
+import tv.own.owntv.core.model.SourceType
+import tv.own.owntv.core.repository.SourceRepository
 import tv.own.owntv.core.settings.SettingsRepository
 import tv.own.owntv.core.setup.SourceImporter
 
@@ -32,11 +36,13 @@ sealed interface PrivatePortalSyncResult {
 
 /**
  * Two-way sync between OwnTV and the user's private Cloudflare playlist hub:
- * 1) Automatically merges any unnamed phantom profiles created by earlier syncs into the real
- *    active/named profile so their playlists live inside that profile instead of a separate one.
- * 2) Pushes the app's existing profiles to `/api/profiles` so the web page lists every profile.
- * 3) Pulls `/api/manifest` and imports each new playlist directly into its targeted existing
- *    profile (via [SourceImporter.useProfile]) — never creating a phantom new profile.
+ * 1) Automatically merges any unnamed phantom profiles into the real active/named profile.
+ * 2) On a fresh install with zero profiles, restores profiles from `/api/manifest` automatically.
+ * 3) Pushes real profiles to `/api/profiles` so the web page lists every profile.
+ * 4) Pulls `/api/manifest`:
+ *    - Adds new playlists directly into their targeted profile.
+ *    - Updates playlists edited on the web portal (portal-managed only).
+ *    - Deletes playlists removed on the web portal (portal-managed only — never touches local-only playlists).
  */
 class PrivatePortalSync(
     private val store: PrivatePortalStore,
@@ -46,6 +52,8 @@ class PrivatePortalSync(
     private val profileDao: ProfileDao,
     private val settings: SettingsRepository,
     private val db: OwnTVDatabase,
+    private val sourceDao: SourceDao,
+    private val sourceRepository: SourceRepository,
 ) {
     private val mutex = Mutex()
     @Volatile private var observingProfiles = false
@@ -90,6 +98,9 @@ class PrivatePortalSync(
         return try {
             val st = store.state.first { it.loaded }
             if (!st.configured) {
+                return PrivatePortalSyncResult.Error("No portal URL configured").also { _result.value = it }
+            }
+            if (!PrivatePortalManifestParser.isValidManifestUrl(st.manifestUrl)) {
                 return PrivatePortalSyncResult.Error("Invalid URL").also { _result.value = it }
             }
             _result.value = PrivatePortalSyncResult.Syncing
@@ -103,22 +114,90 @@ class PrivatePortalSync(
                     .onSuccess { Log.i(TAG, "Merged ${phantoms.size} unnamed profile(s) into profileId=${mergeTarget.id} (${mergeTarget.name})") }
                     .onFailure { Log.w(TAG, "Failed merging phantom profiles: ${it.message}") }
             }
-            val profiles = profileDao.getAllOnce().filter { it.id > 0L && it.name.isNotBlank() }
+
+            val body = fetchManifest(st.manifestUrl, st.accessToken)
+            val manifest = PrivatePortalManifestParser.parse(body)
+
+            // Fresh-install auto-restore: if no named profile exists yet, recreate saved profiles from portal.
+            var profiles = profileDao.getAllOnce().filter { it.id > 0L && it.name.isNotBlank() }
+            if (profiles.isEmpty() && manifest.profiles.isNotEmpty()) {
+                var firstId = -1L
+                for (rp in manifest.profiles) {
+                    val inserted = profileDao.insert(
+                        ProfileEntity(
+                            name = rp.name,
+                            avatarColor = 0,
+                            avatarId = rp.avatarId.coerceAtLeast(0),
+                            isKids = rp.isKids,
+                        ),
+                    )
+                    if (firstId < 0L && inserted > 0L) firstId = inserted
+                }
+                if (firstId > 0L) settings.setActiveProfile(firstId)
+                profiles = profileDao.getAllOnce().filter { it.id > 0L && it.name.isNotBlank() }
+            }
             if (profiles.isNotEmpty()) {
                 runCatching { pushProfiles(st.manifestUrl, st.accessToken, profiles) }
                     .onFailure { Log.w(TAG, "Profile push skipped: ${it.message}") }
             }
             val activeProfileId = settings.activeProfileId.first().takeIf { it >= 0L }
-            val body = fetchManifest(st.manifestUrl, st.accessToken)
-            val manifest = PrivatePortalManifestParser.parse(body)
-            val existingIds = st.syncedIds.toMutableSet()
+
+            val managedMap = st.portalSourceMap.toMutableMap()
+            val hashMap = st.portalHashMap.toMutableMap()
+            val syncedIds = st.syncedIds.toMutableSet()
+            val allSourcesById = sourceDao.getAllOnce().associateBy { it.id }.toMutableMap()
+
+            // One-time backfill for playlists imported before portalSourceMap existed.
+            for (item in manifest.playlists) {
+                if (item.id in syncedIds && item.id !in managedMap) {
+                    val match = allSourcesById.values.firstOrNull { src ->
+                        src.name.equals(item.name, ignoreCase = true) && src.type == sourceTypeOf(item)
+                    }
+                    if (match != null) {
+                        val sig = item.contentSignature()
+                        managedMap[item.id] = match.id
+                        hashMap[item.id] = sig
+                        store.putPortalMapping(item.id, match.id, sig)
+                    }
+                }
+            }
+
+            // 1) Delete sync — ONLY for playlists previously imported from the portal.
+            val remoteIds = manifest.playlists.mapTo(HashSet()) { it.id }
+            val removedIds = PrivatePortalManifestParser.deletedPortalIds(managedMap, remoteIds)
+            var deleted = 0
+            for (rid in removedIds) {
+                val srcId = managedMap.remove(rid)
+                hashMap.remove(rid)
+                syncedIds.remove(rid)
+                val src = srcId?.let { allSourcesById.remove(it) }
+                if (src != null) {
+                    runCatching { sourceRepository.deleteSource(src) }
+                        .onSuccess { deleted++ }
+                        .onFailure { Log.w(TAG, "Failed deleting removed portal source id=${src.id}: ${it.message}") }
+                }
+                store.removePortalMapping(rid)
+            }
+
+            // 2) Add & Edit sync.
             var added = 0
             var skipped = 0
             for (item in manifest.playlists) {
-                if (item.id in existingIds) {
+                val sig = item.contentSignature()
+                val existingSourceId = managedMap[item.id]
+                val existingSource = existingSourceId?.let { allSourcesById[it] }
+                val knownSig = hashMap[item.id]
+
+                // Already synced and unchanged (and local source still exists).
+                if (item.id in syncedIds && existingSourceId == null && item.id !in managedMap) {
                     skipped++
                     continue
                 }
+                if (existingSource != null && knownSig == sig) {
+                    skipped++
+                    continue
+                }
+
                 val targetProfileId = PrivatePortalManifestParser.resolveTargetProfileId(
                     item = item,
                     profiles = profiles,
@@ -128,26 +207,52 @@ class PrivatePortalSync(
                     Log.w(TAG, "No existing profile available for private portal item id=${item.id}")
                     continue
                 }
+
+                // If edited on the portal, replace the old portal-managed source cleanly.
+                if (existingSource != null && knownSig != sig) {
+                    runCatching { sourceRepository.deleteSource(existingSource) }
+                        .onFailure { Log.w(TAG, "Failed replacing edited portal source id=${existingSource.id}: ${it.message}") }
+                    allSourcesById.remove(existingSource.id)
+                }
+
+                val beforeIds = sourceDao.getAllOnce().mapTo(HashSet()) { it.id }
                 val ok = importOne(item, targetProfileId)
                 if (ok) {
-                    store.markSynced(item.id)
-                    existingIds.add(item.id)
+                    val afterSources = sourceDao.getAllOnce()
+                    val newSrc = afterSources.firstOrNull { it.id !in beforeIds }
+                        ?: afterSources.firstOrNull { it.name.equals(item.name, ignoreCase = true) && it.type == sourceTypeOf(item) }
+                    if (newSrc != null) {
+                        allSourcesById[newSrc.id] = newSrc
+                        managedMap[item.id] = newSrc.id
+                        hashMap[item.id] = sig
+                        store.putPortalMapping(item.id, newSrc.id, sig)
+                    } else {
+                        store.markSynced(item.id)
+                    }
+                    syncedIds.add(item.id)
                     added++
-                } else {
-                    Log.w(TAG, "Failed importing private portal item id=${item.id} name=${item.name}")
                 }
             }
-            val summary = "ok:$added:$skipped"
-            store.recordStatus(summary)
-            PrivatePortalSyncResult.Success(added = added, skipped = skipped).also { _result.value = it }
+
+            if (deleted > 0) Log.i(TAG, "Removed $deleted playlist(s) deleted on private portal")
+            val res = PrivatePortalSyncResult.Success(added = added, skipped = skipped)
+            store.recordStatus("ok:$added:$skipped")
+            _result.value = res
+            res
         } catch (t: Throwable) {
-            val msg = t.message?.take(120) ?: t::class.java.simpleName
+            val msg = t.message?.take(120) ?: t.javaClass.simpleName
             Log.w(TAG, "Private portal sync failed: $msg")
             store.recordStatus("err:$msg")
             PrivatePortalSyncResult.Error(msg).also { _result.value = it }
         } finally {
             mutex.unlock()
         }
+    }
+
+    private fun sourceTypeOf(item: PrivatePortalPlaylist): SourceType = when (item) {
+        is PrivatePortalPlaylist.Xtream -> SourceType.XTREAM
+        is PrivatePortalPlaylist.M3u -> SourceType.M3U
+        is PrivatePortalPlaylist.Stalker -> SourceType.STALKER
     }
 
     private suspend fun mergePhantomProfilesInto(targetProfileId: Long, phantoms: List<ProfileEntity>) {
@@ -200,8 +305,8 @@ class PrivatePortalSync(
             reqBuilder.header("X-Portal-Key", token.trim())
         }
         okHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
-            if (!resp.isSuccessful) error("HTTP ${resp.code}")
-            resp.body.string()
+            if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
+            resp.body?.string() ?: throw IllegalStateException("Empty response")
         }
     }
 
@@ -253,8 +358,11 @@ class PrivatePortalSync(
                     password = item.password,
                 )
             }
-        }.onFailure { return false }
-        return importer.state.value is SourceImporter.ImportState.Success
+        }.onFailure { err ->
+            Log.w(TAG, "Import failed for private portal item id=${item.id}: ${err.message}")
+            return false
+        }
+        return true
     }
 
     companion object {

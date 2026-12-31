@@ -6,20 +6,34 @@ import tv.own.owntv.core.database.entity.ProfileEntity
 import tv.own.owntv.core.settings.PlaylistRefresh
 import tv.own.owntv.core.sync.SyncScopeChoice
 
+/** Remote profile metadata returned by `/api/manifest` so fresh installs can restore profiles. */
+data class RemotePortalProfile(
+    val id: Long,
+    val name: String,
+    val isKids: Boolean = false,
+    val avatarId: Int = 0,
+)
+
 /**
  * Pure Kotlin model + parser for a user's private playlist hub JSON manifest.
  *
- * Supports optional `profileId` / `profileName` targeting so every playlist added on the web
- * portal is imported straight into the chosen existing profile (never creating a phantom profile).
+ * Supports:
+ * - `profileId` / `profileName` targeting so playlists attach directly to the chosen profile.
+ * - `rev` + `contentSignature()` so portal-side edits and deletions sync back to the app cleanly.
+ * - `profiles` array so a brand-new install with zero profiles can restore profiles automatically.
  */
 sealed interface PrivatePortalPlaylist {
     val id: String
     val name: String
+    val rev: Int
     val profileId: Long?
     val profileName: String
     val userAgent: String
     val httpReferer: String
     val autoRefresh: PlaylistRefresh
+
+    /** Deterministic fingerprint of all fields that affect the imported source. */
+    fun contentSignature(): String = hashCode().toString()
 
     data class Xtream(
         override val id: String,
@@ -27,6 +41,7 @@ sealed interface PrivatePortalPlaylist {
         val server: String,
         val username: String,
         val password: String,
+        override val rev: Int = 1,
         override val profileId: Long? = null,
         override val profileName: String = "",
         override val userAgent: String = "",
@@ -44,6 +59,7 @@ sealed interface PrivatePortalPlaylist {
         override val id: String,
         override val name: String,
         val url: String,
+        override val rev: Int = 1,
         override val profileId: Long? = null,
         override val profileName: String = "",
         override val userAgent: String = "",
@@ -58,6 +74,7 @@ sealed interface PrivatePortalPlaylist {
         override val name: String,
         val portalUrl: String,
         val mac: String,
+        override val rev: Int = 1,
         override val profileId: Long? = null,
         override val profileName: String = "",
         val serialNumber: String = "",
@@ -80,6 +97,7 @@ fun Boolean.toSyncScope(): SyncScopeChoice = if (this) SyncScopeChoice.Now else 
 data class PrivatePortalManifest(
     val version: Int,
     val playlists: List<PrivatePortalPlaylist>,
+    val profiles: List<RemotePortalProfile> = emptyList(),
 )
 
 object PrivatePortalManifestParser {
@@ -93,13 +111,32 @@ object PrivatePortalManifestParser {
                 parseEntry(obj, i)?.let(this::add)
             }
         }
-        return PrivatePortalManifest(version = version, playlists = parsed)
+        val profArr = root.optJSONArray("profiles") ?: JSONArray()
+        val parsedProfiles = buildList {
+            for (i in 0 until profArr.length()) {
+                val po = profArr.optJSONObject(i) ?: continue
+                val pid = po.optLong("id", -1L)
+                val pname = po.optString("name").trim()
+                if (pid > 0L && pname.isNotEmpty()) {
+                    add(
+                        RemotePortalProfile(
+                            id = pid,
+                            name = pname,
+                            isKids = po.optBoolean("isKids", false),
+                            avatarId = po.optInt("avatarId", 0),
+                        ),
+                    )
+                }
+            }
+        }
+        return PrivatePortalManifest(version = version, playlists = parsed, profiles = parsedProfiles)
     }
 
     private fun parseEntry(o: JSONObject, index: Int): PrivatePortalPlaylist? {
         val type = o.optString("type").trim().lowercase()
         val rawId = o.optString("id").trim().ifEmpty { "${type}_$index" }
         val name = o.optString("name").trim().ifEmpty { "Playlist ${index + 1}" }
+        val rev = o.optInt("rev", 1).coerceAtLeast(1)
         val profileId = if (o.isNull("profileId")) null else o.optLong("profileId", -1L).takeIf { it > 0L }
         val profileName = o.optString("profileName").trim()
         val userAgent = o.optString("userAgent").trim()
@@ -118,6 +155,7 @@ object PrivatePortalManifestParser {
                     server = server,
                     username = username,
                     password = password,
+                    rev = rev,
                     profileId = profileId,
                     profileName = profileName,
                     userAgent = userAgent,
@@ -138,6 +176,7 @@ object PrivatePortalManifestParser {
                     id = rawId,
                     name = name,
                     url = url,
+                    rev = rev,
                     profileId = profileId,
                     profileName = profileName,
                     userAgent = userAgent,
@@ -156,6 +195,7 @@ object PrivatePortalManifestParser {
                     name = name,
                     portalUrl = portalUrl,
                     mac = mac,
+                    rev = rev,
                     profileId = profileId,
                     profileName = profileName,
                     serialNumber = o.optString("serialNumber").trim(),
@@ -229,6 +269,12 @@ object PrivatePortalManifestParser {
         }
         return JSONObject().put("profiles", arr).toString()
     }
+
+    /** Computes which portal-managed mappings were deleted on the portal (never touches local-only sources). */
+    fun deletedPortalIds(
+        managedSourceMap: Map<String, Long>,
+        remoteIds: Set<String>,
+    ): List<String> = managedSourceMap.keys.filter { it !in remoteIds }
 
     private fun parseRefresh(value: String): PlaylistRefresh =
         PlaylistRefresh.parse(value.takeIf { it.isNotBlank() })

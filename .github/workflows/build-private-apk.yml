@@ -24,7 +24,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: ali-zahafa/OwnTV_Core
-          ref: c5653c1bca2db568d41894b6e102088707102b25
+          ref: 4d774e5f0ba5dd82a702d4e6bf72c05c0173e21d
           path: OwnTV_Core
 
       - name: Set up JDK 21
@@ -72,7 +72,7 @@ jobs:
         working-directory: OwnTV
         run: |
           chmod +x ./gradlew
-          ./gradlew -Powntv.corePath=../OwnTV_Core :app:testStandardDebugUnitTest --tests "tv.own.owntv.features.adultfilter.*" --tests "tv.own.owntv.features.privateportal.*" --tests "tv.own.owntv.features.externalplayer.*" --tests "tv.own.owntv.features.home.TrendingRefresherTest" --no-daemon
+          ./gradlew -Powntv.corePath=../OwnTV_Core :app:testStandardDebugUnitTest --tests "tv.own.owntv.features.adultfilter.*" --tests "tv.own.owntv.features.privateportal.*" --tests "tv.own.owntv.features.merged.*" --tests "tv.own.owntv.features.externalplayer.*" --tests "tv.own.owntv.features.home.TrendingRefresherTest" --no-daemon
 
       - name: Compute release version
         run: |

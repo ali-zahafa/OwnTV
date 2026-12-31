@@ -115,4 +115,32 @@ class PrivatePortalManifestTest {
             PrivatePortalManifestParser.profilesEndpoint("https://owntv-private-portal.owntv-c65cb4be.workers.dev/api/manifest"),
         )
     }
+
+    @Test
+    fun parsesProfilesAndDetectsEditsAndDeletions() {
+        val json = """
+            {
+              "version": 2,
+              "profiles": [
+                { "id": 1, "name": "ali", "isKids": false, "avatarId": 0 }
+              ],
+              "playlists": [
+                { "id": "s1", "type": "stalker", "name": "Tango", "portalUrl": "http://p/c/", "mac": "00:1A:79:00:00:01", "rev": 2 }
+              ]
+            }
+        """.trimIndent()
+        val manifest = PrivatePortalManifestParser.parse(json)
+        assertEquals(1, manifest.profiles.size)
+        assertEquals("ali", manifest.profiles[0].name)
+        assertEquals(2, manifest.playlists[0].rev)
+
+        val edited = (manifest.playlists[0] as PrivatePortalPlaylist.Stalker).copy(name = "Tango HD")
+        assertTrue(manifest.playlists[0].contentSignature() != edited.contentSignature())
+
+        val deleted = PrivatePortalManifestParser.deletedPortalIds(
+            managedSourceMap = mapOf("s1" to 10L, "s2" to 11L),
+            remoteIds = setOf("s1"),
+        )
+        assertEquals(listOf("s2"), deleted)
+    }
 }

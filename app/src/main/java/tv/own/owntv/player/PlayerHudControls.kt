@@ -43,6 +43,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -410,16 +411,37 @@ internal fun SeekBar(
     // unreported value simply draws nothing rather than a stripe that contradicts the fill.
     val bufferedFrac = if (durationMs > 0) (bufferedMs.toFloat() / durationMs).coerceIn(frac, 1f) else frac
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+    val accel = LocalLongPressSeek.current
+    val curPos by rememberUpdatedState(positionMs)
+    val curDur by rememberUpdatedState(durationMs)
     Box(
         modifier = Modifier.fillMaxWidth().height(24.dp)
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .then(if (upFocus != null) Modifier.focusProperties { up = upFocus } else Modifier)
             .onKeyEvent { e ->
                 // Physical by design: left rewinds and right advances media time in every locale.
-                if (e.type == KeyEventType.KeyDown) when (e.key) {
-                    Key.DirectionLeft -> { onSeek(-stepMs); true }
-                    Key.DirectionRight -> { onSeek(stepMs); true }
-                    else -> false
+                val dir = when (e.key) {
+                    Key.DirectionLeft -> -1
+                    Key.DirectionRight -> 1
+                    else -> 0
+                }
+                if (dir == 0) return@onKeyEvent false
+                if (e.type == KeyEventType.KeyUp) {
+                    accel?.onKeyUp(dir)
+                    true
+                } else if (e.type == KeyEventType.KeyDown) {
+                    if (accel != null && curDur > 0L) {
+                        accel.onKeyDown(
+                            direction = dir,
+                            repeatCount = e.nativeKeyEvent.repeatCount,
+                            normalStepMs = stepMs,
+                            onNormalStep = { d -> onSeek(LongPressSeekAccelerator.clampDelta(curPos, curDur, d)) },
+                            onFastStep = { d -> onSeek(LongPressSeekAccelerator.clampDelta(curPos, curDur, d)) },
+                        )
+                    } else {
+                        onSeek(dir * stepMs)
+                    }
+                    true
                 } else false
             }
             .focusable(interactionSource = interaction),

@@ -512,6 +512,10 @@ fun PlayerHud(
     var shortcutKeyCode by remember { mutableIntStateOf(android.view.KeyEvent.KEYCODE_UNKNOWN) }
     var shortcutPressedAt by remember { mutableLongStateOf(0L) }
     val okPress = remember { PlayerOkPressTracker() }
+    val longPressSeek = remember { LongPressSeekAccelerator() }
+    var fastSeekDir by remember { mutableIntStateOf(0) }
+    var fastSeekSteps by remember { mutableIntStateOf(0) }
+    DisposableEffect(Unit) { onDispose { longPressSeek.cancel() } }
     val dispatchPlayerShortcut: (RemoteShortcutAction) -> Unit = { action ->
         when (action) {
             RemoteShortcutAction.OPEN_SUBTITLE_CONTROLS -> { controlsVisible = true; dialog = HudDialog.SUBS }
@@ -626,8 +630,41 @@ fun PlayerHud(
                 if (ok != PlayerOkResult.Pass) return@onPreviewKeyEvent true
             }
             // ---- Existing key handling (unchanged, but skip for digit KeyUp already consumed above) ----
+            // Release long-press seek timer immediately wherever focus currently sits.
+            if (e.type == KeyEventType.KeyUp) {
+                val upDir = when (e.key) {
+                    Key.DirectionLeft, Key.MediaRewind -> -1
+                    Key.DirectionRight, Key.MediaFastForward -> 1
+                    else -> 0
+                }
+                if (upDir != 0) longPressSeek.onKeyUp(upDir)
+                return@onPreviewKeyEvent false
+            }
             if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+            val onFastState: (Boolean, Int, Int) -> Unit = { active, d, count ->
+                fastSeekDir = if (active) d else 0
+                fastSeekSteps = if (active) count else 0
+                if (active) wakeTick++
+            }
             when {
+                // Dedicated FastForward / Rewind media keys on VOD: short press = step, >=4s hold = ±3 min ticks.
+                !isLive && onScrubLive == null && duration > 0L && error == null &&
+                    (e.key == Key.MediaFastForward || e.key == Key.MediaRewind) -> {
+                    val dir = if (e.key == Key.MediaFastForward) 1 else -1
+                    val step = player.seekStepMs.value
+                    longPressSeek.onKeyDown(
+                        direction = dir,
+                        repeatCount = e.nativeKeyEvent.repeatCount,
+                        normalStepMs = step,
+                        onNormalStep = { d -> player.seekBy(LongPressSeekAccelerator.clampDelta(position.value, duration, d)) },
+                        onFastStep = { d -> player.seekBy(LongPressSeekAccelerator.clampDelta(position.value, duration, d)) },
+                        onFastStateChanged = onFastState,
+                    )
+                    focusSeekOnShow = true
+                    controlsVisible = true
+                    wakeTick++
+                    true
+                }
                 // Channel surfing: media prev/next always zap alongside the dedicated CH keys handled
                 // above. D-pad Up/Down zap ONLY on live streams while the HUD is hidden (when it's visible,
                 // Up/Down navigate the controls) —
@@ -669,7 +706,15 @@ fun PlayerHud(
                         onScrubLive(if (back) LIVE_SCRUB_STEP_SEC else -LIVE_SCRUB_STEP_SEC)
                     } else {
                         val step = player.seekStepMs.value
-                        player.seekBy(if (back) -step else step)
+                        val dir = if (back) -1 else 1
+                        longPressSeek.onKeyDown(
+                            direction = dir,
+                            repeatCount = e.nativeKeyEvent.repeatCount,
+                            normalStepMs = step,
+                            onNormalStep = { d -> player.seekBy(LongPressSeekAccelerator.clampDelta(position.value, duration, d)) },
+                            onFastStep = { d -> player.seekBy(LongPressSeekAccelerator.clampDelta(position.value, duration, d)) },
+                            onFastStateChanged = onFastState,
+                        )
                     }
                     focusSeekOnShow = true
                     controlsVisible = true
@@ -687,6 +732,19 @@ fun PlayerHud(
             }
         },
     ) {
+        androidx.compose.runtime.CompositionLocalProvider(LocalLongPressSeek provides longPressSeek) {
+        if (fastSeekDir != 0 && fastSeekSteps > 0) {
+            val mins = fastSeekSteps * 3
+            val label = if (fastSeekDir > 0) "+${mins}:00 ⏩" else "⏪ -${mins}:00"
+            Box(
+                Modifier.align(Alignment.TopCenter).padding(top = 86.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(hudShade(0.88f))
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+            ) {
+                Text(label, style = tv.own.owntv.ui.theme.stageText(24, 800), color = hudInk)
+            }
+        }
         if (!controlsVisible && !showNextCard) {
             Box(
                 Modifier.fillMaxSize().focusRequester(catchFocus).focusable()
@@ -902,6 +960,7 @@ fun PlayerHud(
             // the panel's own countdown and the engine re-asks by itself. The line under the spinner says
             // why nothing is happening yet, so nobody reaches for Retry (or thinks the channel is dead).
             buffering -> LoadingPanel(providerBackOff, stalledSinceMs, Modifier.align(Alignment.Center))
+        }
         }
     }
 

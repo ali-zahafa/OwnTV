@@ -13,7 +13,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-
+import org.json.JSONObject
 import tv.own.owntv.BuildConfig
 
 private val Context.privatePortalDataStore by preferencesDataStore(name = "private_portal")
@@ -24,13 +24,17 @@ data class PrivatePortalState(
     val accessToken: String = BuildConfig.PRIVATE_PORTAL_TOKEN,
     val autoSync: Boolean = true,
     val syncedIds: Set<String> = emptySet(),
+    /** Maps portal playlist ID -> local Room sourceId (ONLY playlists created by the portal). */
+    val portalSourceMap: Map<String, Long> = emptyMap(),
+    /** Maps portal playlist ID -> content signature hash (detects edits on the web portal). */
+    val portalHashMap: Map<String, String> = emptyMap(),
     val lastSyncAt: Long = 0L,
     val lastStatus: String = "",
 ) {
     val configured: Boolean get() = PrivatePortalManifestParser.isValidManifestUrl(manifestUrl)
 }
 
-/** Persistent DataStore backing the user's private playlist hub configuration and synced IDs. */
+/** Persistent DataStore backing the user's private playlist hub configuration and portal mappings. */
 class PrivatePortalStore(
     private val context: Context,
     private val scope: CoroutineScope,
@@ -43,6 +47,8 @@ class PrivatePortalStore(
                 accessToken = prefs[KEY_TOKEN]?.takeIf { it.isNotBlank() } ?: BuildConfig.PRIVATE_PORTAL_TOKEN,
                 autoSync = prefs[KEY_AUTO_SYNC] ?: true,
                 syncedIds = prefs[KEY_SYNCED_IDS].orEmpty(),
+                portalSourceMap = decodeLongMap(prefs[KEY_SOURCE_MAP]),
+                portalHashMap = decodeStringMap(prefs[KEY_HASH_MAP]),
                 lastSyncAt = prefs[KEY_LAST_SYNC_AT] ?: 0L,
                 lastStatus = prefs[KEY_LAST_STATUS].orEmpty(),
             )
@@ -73,6 +79,28 @@ class PrivatePortalStore(
         }
     }
 
+    suspend fun putPortalMapping(portalId: String, sourceId: Long, signature: String) {
+        context.privatePortalDataStore.edit { prefs ->
+            val ids = prefs[KEY_SYNCED_IDS].orEmpty() + portalId
+            val srcMap = decodeLongMap(prefs[KEY_SOURCE_MAP]).toMutableMap().apply { put(portalId, sourceId) }
+            val hashMap = decodeStringMap(prefs[KEY_HASH_MAP]).toMutableMap().apply { put(portalId, signature) }
+            prefs[KEY_SYNCED_IDS] = ids
+            prefs[KEY_SOURCE_MAP] = encodeLongMap(srcMap)
+            prefs[KEY_HASH_MAP] = encodeStringMap(hashMap)
+        }
+    }
+
+    suspend fun removePortalMapping(portalId: String) {
+        context.privatePortalDataStore.edit { prefs ->
+            val ids = prefs[KEY_SYNCED_IDS].orEmpty() - portalId
+            val srcMap = decodeLongMap(prefs[KEY_SOURCE_MAP]).toMutableMap().apply { remove(portalId) }
+            val hashMap = decodeStringMap(prefs[KEY_HASH_MAP]).toMutableMap().apply { remove(portalId) }
+            prefs[KEY_SYNCED_IDS] = ids
+            prefs[KEY_SOURCE_MAP] = encodeLongMap(srcMap)
+            prefs[KEY_HASH_MAP] = encodeStringMap(hashMap)
+        }
+    }
+
     suspend fun recordStatus(status: String) {
         context.privatePortalDataStore.edit { prefs ->
             prefs[KEY_LAST_SYNC_AT] = System.currentTimeMillis()
@@ -84,6 +112,8 @@ class PrivatePortalStore(
         scope.launch {
             context.privatePortalDataStore.edit { prefs ->
                 prefs.remove(KEY_SYNCED_IDS)
+                prefs.remove(KEY_SOURCE_MAP)
+                prefs.remove(KEY_HASH_MAP)
                 prefs[KEY_LAST_STATUS] = ""
             }
         }
@@ -94,7 +124,50 @@ class PrivatePortalStore(
         private val KEY_TOKEN = stringPreferencesKey("access_token")
         private val KEY_AUTO_SYNC = booleanPreferencesKey("auto_sync")
         private val KEY_SYNCED_IDS = stringSetPreferencesKey("synced_ids")
+        private val KEY_SOURCE_MAP = stringPreferencesKey("portal_source_map_json")
+        private val KEY_HASH_MAP = stringPreferencesKey("portal_hash_map_json")
         private val KEY_LAST_SYNC_AT = longPreferencesKey("last_sync_at")
         private val KEY_LAST_STATUS = stringPreferencesKey("last_status")
+
+        private fun decodeLongMap(raw: String?): Map<String, Long> {
+            if (raw.isNullOrBlank()) return emptyMap()
+            return runCatching {
+                val o = JSONObject(raw)
+                buildMap {
+                    val keys = o.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        val v = o.optLong(k, -1L)
+                        if (v > 0L) put(k, v)
+                    }
+                }
+            }.getOrDefault(emptyMap())
+        }
+
+        private fun encodeLongMap(map: Map<String, Long>): String {
+            val o = JSONObject()
+            map.forEach { (k, v) -> o.put(k, v) }
+            return o.toString()
+        }
+
+        private fun decodeStringMap(raw: String?): Map<String, String> {
+            if (raw.isNullOrBlank()) return emptyMap()
+            return runCatching {
+                val o = JSONObject(raw)
+                buildMap {
+                    val keys = o.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        put(k, o.optString(k))
+                    }
+                }
+            }.getOrDefault(emptyMap())
+        }
+
+        private fun encodeStringMap(map: Map<String, String>): String {
+            val o = JSONObject()
+            map.forEach { (k, v) -> o.put(k, v) }
+            return o.toString()
+        }
     }
 }
