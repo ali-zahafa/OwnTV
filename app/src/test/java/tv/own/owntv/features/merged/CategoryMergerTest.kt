@@ -8,7 +8,7 @@ import tv.own.owntv.core.model.MediaType
 
 class CategoryMergerTest {
     private fun cat(id: Long, sourceId: Long, name: String, type: MediaType = MediaType.SERIES) =
-        CategoryEntity(id = id, sourceId = sourceId, name = name, type = type, remoteId = "$id")
+        CategoryEntity(id = id, sourceId = sourceId, name = name, mediaType = type, remoteId = "$id")
 
     @Test
     fun mergesArabicSeriesAcrossPlaylists() {
