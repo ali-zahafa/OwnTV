@@ -2530,7 +2530,7 @@ class LiveViewModel(
                 if (sort == SettingsRepository.SortMode.ALPHA) channelDao.pagingByCategoryIdsAlpha(catIds)
                 else channelDao.pagingByCategoryIds(catIds)
             } else {
-                channelDao.searchInCategoryIds(nameKeyOf(query), catIds)
+                channelDao.searchInCategoryIds(tv.own.owntv.core.database.entity.nameKeyOf(query), catIds)
             }
         } else {
             livePagingSource(
