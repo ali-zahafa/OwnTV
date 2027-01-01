@@ -2,21 +2,18 @@
  * OwnTV Private Playlist Hub — Single-file Cloudflare Worker + KV backend.
  *
  * Features:
- * - Password-protected private web UI (Arabic, mobile-first)
- * - Two-way profile sync: the OwnTV app pushes its real profiles to /api/profiles so you can
- *   pick any profile (e.g. if you have 5 profiles) and add playlists directly inside it.
- * - Add / edit / delete playlists of all 4 types:
- *     1) Xtream Codes (Live / Movies / Series toggles)
- *     2) M3U URL
- *     3) M3U File Upload (stored in KV and served via private HTTPS URL)
- *     4) Stalker Portal (Live / Movies / Series toggles)
- * - Automatic & manual subscription expiry checker:
- *     - Xtream: queries player_api.php (user_info.exp_date + status)
- *     - Stalker/Ministra: MAG250 handshake + get_profile + account_info (matches OwnTV_Core StalkerExpiry.kt)
- *     - App push endpoint: POST /api/expiry (lets the TV app report expiry for portals that block datacenter IPs)
- *     - Manual override inside the Edit modal
+ * - Modern frosted-glass UI (Obsidian & Aurora theme, mobile-first, RTL Arabic)
+ * - Password login + real WebAuthn Passkey / Biometric unlock (fingerprint / Face ID)
+ *   verified cryptographically server-side via Web Crypto ES256 (P-256)
+ * - Two-way profile sync with OwnTV (/api/profiles)
+ * - Add / edit / delete playlists of all 4 types (Stalker, Xtream, M3U URL, M3U File)
+ *   with Live / Movies / Series toggles on every type
+ * - Automatic & manual expiry checker:
+ *     - Xtream & Xtream-style get.php M3U links (player_api.php)
+ *     - Stalker/Ministra portals (MAG250 handshake + get_profile + account_info)
+ *     - App push endpoint: POST /api/expiry
+ *     - Manual override inside Edit modal
  * - Private JSON manifest endpoint (/api/manifest) consumed automatically by OwnTV
- *   without ever needing QR codes or LAN discovery.
  *
  * Required Cloudflare bindings:
  * - KV Namespace binding: PORTAL_KV
@@ -25,7 +22,11 @@
 
 const MANIFEST_KEY = "playlists_json";
 const PROFILES_KEY = "app_profiles_json";
+const WEBAUTHN_CREDS_KEY = "webauthn_creds_json";
+const CHALLENGE_PREFIX = "wa_chal:";
+const SESSION_PREFIX = "wa_sess:";
 const FILE_PREFIX = "m3u_file:";
+const SESSION_TTL_SECS = 60 * 60 * 24 * 30; // 30 days
 
 const STALKER_UA =
   "Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3 (KHTML, like Gecko) MAG200 stbapp ver: 2 rev: 250 Safari/533.3";
@@ -42,13 +43,169 @@ export default {
     const url = new URL(request.url);
     const path = url.pathname;
 
+    // --- WebAuthn Passkey / Biometric endpoints ---
+    if (path === "/api/webauthn/status" && request.method === "GET") {
+      const creds = await loadWebAuthnCreds(env);
+      return json({ enabled: creds.length > 0, count: creds.length });
+    }
+
+    if (path === "/api/webauthn/register-options" && request.method === "POST") {
+      if (!(await isAuthorized(request, url, env))) return json({ error: "Unauthorized" }, 401);
+      const challengeBytes = crypto.getRandomValues(new Uint8Array(32));
+      const challenge = b64uEncode(challengeBytes);
+      const userId = b64uEncode(new TextEncoder().encode("owntv-private-owner"));
+      await env.PORTAL_KV.put(CHALLENGE_PREFIX + challenge, JSON.stringify({ kind: "register", at: Date.now() }), {
+        expirationTtl: 180,
+      });
+      const existing = await loadWebAuthnCreds(env);
+      return json({
+        challenge,
+        rp: { name: "OwnTV Playlist Hub", id: url.hostname },
+        user: { id: userId, name: "owner", displayName: "OwnTV Owner" },
+        pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+        authenticatorSelection: {
+          authenticatorAttachment: "platform",
+          userVerification: "required",
+          residentKey: "preferred",
+        },
+        timeout: 60000,
+        attestation: "none",
+        excludeCredentials: existing.map((c) => ({ id: c.id, type: "public-key" })),
+      });
+    }
+
+    if (path === "/api/webauthn/register-verify" && request.method === "POST") {
+      if (!(await isAuthorized(request, url, env))) return json({ error: "Unauthorized" }, 401);
+      const body = await request.json().catch(() => ({}));
+      const resp = body.response || {};
+      const clientDataRaw = b64uDecode(resp.clientDataJSON || "");
+      const attObjRaw = b64uDecode(resp.attestationObject || "");
+      if (!clientDataRaw.length || !attObjRaw.length) return json({ error: "Invalid attestation payload" }, 400);
+
+      let clientData;
+      try {
+        clientData = JSON.parse(new TextDecoder().decode(clientDataRaw));
+      } catch {
+        return json({ error: "Bad clientDataJSON" }, 400);
+      }
+      if (clientData.type !== "webauthn.create" || clientData.origin !== url.origin) {
+        return json({ error: "Origin or type mismatch" }, 400);
+      }
+      const chalKey = CHALLENGE_PREFIX + String(clientData.challenge || "");
+      const chalRaw = await env.PORTAL_KV.get(chalKey);
+      if (!chalRaw) return json({ error: "Challenge expired" }, 400);
+      await env.PORTAL_KV.delete(chalKey);
+
+      const parsed = parseAttestationObject(attObjRaw);
+      if (!parsed) return json({ error: "Unsupported authenticator key (ES256 P-256 required)" }, 400);
+      const expectedRpHash = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(url.hostname)));
+      if (!bytesEqual(parsed.rpIdHash, expectedRpHash)) {
+        return json({ error: "RP ID hash mismatch" }, 400);
+      }
+
+      const creds = await loadWebAuthnCreds(env);
+      const filtered = creds.filter((c) => c.id !== parsed.credId);
+      filtered.push({
+        id: parsed.credId,
+        x: parsed.x,
+        y: parsed.y,
+        label: String(body.label || "جهازي").slice(0, 40),
+        createdAt: Date.now(),
+      });
+      await env.PORTAL_KV.put(WEBAUTHN_CREDS_KEY, JSON.stringify(filtered));
+      return json({ ok: true, count: filtered.length });
+    }
+
+    if (path === "/api/webauthn/login-options" && request.method === "POST") {
+      const creds = await loadWebAuthnCreds(env);
+      if (!creds.length) return json({ error: "no_biometric" }, 404);
+      const challenge = b64uEncode(crypto.getRandomValues(new Uint8Array(32)));
+      await env.PORTAL_KV.put(CHALLENGE_PREFIX + challenge, JSON.stringify({ kind: "login", at: Date.now() }), {
+        expirationTtl: 180,
+      });
+      return json({
+        challenge,
+        rpId: url.hostname,
+        allowCredentials: creds.map((c) => ({ id: c.id, type: "public-key" })),
+        userVerification: "required",
+        timeout: 60000,
+      });
+    }
+
+    if (path === "/api/webauthn/login-verify" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      const credId = String(body.id || body.rawId || "").trim();
+      const resp = body.response || {};
+      const clientDataRaw = b64uDecode(resp.clientDataJSON || "");
+      const authDataRaw = b64uDecode(resp.authenticatorData || "");
+      const sigDer = b64uDecode(resp.signature || "");
+      if (!credId || !clientDataRaw.length || authDataRaw.length < 37 || !sigDer.length) {
+        return json({ error: "Invalid assertion" }, 400);
+      }
+
+      let clientData;
+      try {
+        clientData = JSON.parse(new TextDecoder().decode(clientDataRaw));
+      } catch {
+        return json({ error: "Bad clientDataJSON" }, 400);
+      }
+      if (clientData.type !== "webauthn.get" || clientData.origin !== url.origin) {
+        return json({ error: "Origin or type mismatch" }, 401);
+      }
+      const chalKey = CHALLENGE_PREFIX + String(clientData.challenge || "");
+      const chalRaw = await env.PORTAL_KV.get(chalKey);
+      if (!chalRaw) return json({ error: "Challenge expired" }, 401);
+      await env.PORTAL_KV.delete(chalKey);
+
+      const creds = await loadWebAuthnCreds(env);
+      const cred = creds.find((c) => c.id === credId);
+      if (!cred) return json({ error: "Unknown credential" }, 401);
+
+      const expectedRpHash = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(url.hostname)));
+      if (!bytesEqual(authDataRaw.slice(0, 32), expectedRpHash)) {
+        return json({ error: "RP ID mismatch" }, 401);
+      }
+      // Flag bit 0 = User Present (UP)
+      if ((authDataRaw[32] & 0x01) === 0) return json({ error: "User presence required" }, 401);
+
+      const clientHash = new Uint8Array(await crypto.subtle.digest("SHA-256", clientDataRaw));
+      const signedData = new Uint8Array(authDataRaw.length + clientHash.length);
+      signedData.set(authDataRaw, 0);
+      signedData.set(clientHash, authDataRaw.length);
+
+      const sigRaw = derToP1363(sigDer);
+      if (!sigRaw) return json({ error: "Malformed signature" }, 401);
+
+      const key = await crypto.subtle.importKey(
+        "jwk",
+        { kty: "EC", crv: "P-256", x: cred.x, y: cred.y },
+        { name: "ECDSA", namedCurve: "P-256" },
+        false,
+        ["verify"],
+      );
+      const valid = await crypto.subtle.verify(
+        { name: "ECDSA", hash: "SHA-256" },
+        key,
+        sigRaw,
+        signedData,
+      );
+      if (!valid) return json({ error: "Invalid biometric signature" }, 401);
+
+      const sessionToken = "bio_" + b64uEncode(crypto.getRandomValues(new Uint8Array(24)));
+      await env.PORTAL_KV.put(SESSION_PREFIX + sessionToken, JSON.stringify({ credId, at: Date.now() }), {
+        expirationTtl: SESSION_TTL_SECS,
+      });
+      return json({ ok: true, sessionToken });
+    }
+
+    // --- Core API endpoints ---
     if (path === "/api/profiles" && request.method === "GET") {
-      if (!isAuthorized(request, url, env)) return json({ error: "Unauthorized" }, 401);
+      if (!(await isAuthorized(request, url, env))) return json({ error: "Unauthorized" }, 401);
       return json({ profiles: await loadProfiles(env) });
     }
 
     if (path === "/api/profiles" && request.method === "POST") {
-      if (!isAuthorized(request, url, env)) return json({ error: "Unauthorized" }, 401);
+      if (!(await isAuthorized(request, url, env))) return json({ error: "Unauthorized" }, 401);
       const body = await request.json().catch(() => ({}));
       const raw = Array.isArray(body.profiles) ? body.profiles : [];
       const cleaned = raw
@@ -64,7 +221,7 @@ export default {
     }
 
     if (path === "/api/manifest" && request.method === "GET") {
-      if (!isAuthorized(request, url, env)) {
+      if (!(await isAuthorized(request, url, env))) {
         return json({ error: "Unauthorized" }, 401);
       }
       const list = await loadPlaylists(env);
@@ -83,7 +240,7 @@ export default {
     }
 
     if (path.startsWith("/api/files/") && request.method === "GET") {
-      if (!isAuthorized(request, url, env)) {
+      if (!(await isAuthorized(request, url, env))) {
         return new Response("Unauthorized", { status: 401 });
       }
       const fileId = decodeURIComponent(path.replace("/api/files/", "").replace(/\.m3u8?$/i, ""));
@@ -95,22 +252,23 @@ export default {
     }
 
     if (path === "/api/playlists" && request.method === "GET") {
-      if (!isAuthorized(request, url, env)) return json({ error: "Unauthorized" }, 401);
+      if (!(await isAuthorized(request, url, env))) return json({ error: "Unauthorized" }, 401);
+      const creds = await loadWebAuthnCreds(env);
       return json({
         profiles: await loadProfiles(env),
         playlists: await loadPlaylists(env),
+        biometricEnabled: creds.length > 0,
       });
     }
 
     if (path === "/api/playlists" && request.method === "POST") {
-      if (!isAuthorized(request, url, env)) return json({ error: "Unauthorized" }, 401);
+      if (!(await isAuthorized(request, url, env))) return json({ error: "Unauthorized" }, 401);
       const body = await request.json();
       const list = await loadPlaylists(env);
       const id = body.id || `${body.type || "p"}_${Date.now()}`;
       const built = await buildPlaylistEntry(id, body, null, env);
       if (built.error) return json({ error: built.error }, 400);
       const entry = built.entry;
-      // Best-effort initial expiry check on creation (unless user provided a manual value).
       if (entry.expSource !== "manual" && (entry.type === "xtream" || entry.type === "stalker" || entry.type === "m3u")) {
         const exp = await checkPlaylistExpiry(entry);
         if (exp.error !== "unsupported") applyExpiry(entry, exp);
@@ -120,9 +278,8 @@ export default {
       return json({ ok: true, entry });
     }
 
-    // Batch expiry refresh for all playlists
     if (path === "/api/playlists/check-expiry" && request.method === "POST") {
-      if (!isAuthorized(request, url, env)) return json({ error: "Unauthorized" }, 401);
+      if (!(await isAuthorized(request, url, env))) return json({ error: "Unauthorized" }, 401);
       const body = await request.json().catch(() => ({}));
       const force = Boolean(body.force);
       const list = await loadPlaylists(env);
@@ -140,9 +297,8 @@ export default {
       return json({ ok: true, results, playlists: list });
     }
 
-    // App-side expiry push (for portals that block Cloudflare datacenter IPs)
     if (path === "/api/expiry" && request.method === "POST") {
-      if (!isAuthorized(request, url, env)) return json({ error: "Unauthorized" }, 401);
+      if (!(await isAuthorized(request, url, env))) return json({ error: "Unauthorized" }, 401);
       const body = await request.json().catch(() => ({}));
       const items = Array.isArray(body.items) ? body.items : body.id ? [body] : [];
       const list = await loadPlaylists(env);
@@ -169,16 +325,9 @@ export default {
       return json({ ok: true, updated });
     }
 
-    // Single-playlist expiry check
-    if (
-      path.startsWith("/api/playlists/") &&
-      path.endsWith("/check-expiry") &&
-      request.method === "POST"
-    ) {
-      if (!isAuthorized(request, url, env)) return json({ error: "Unauthorized" }, 401);
-      const id = decodeURIComponent(
-        path.slice("/api/playlists/".length, -"/check-expiry".length),
-      );
+    if (path.startsWith("/api/playlists/") && path.endsWith("/check-expiry") && request.method === "POST") {
+      if (!(await isAuthorized(request, url, env))) return json({ error: "Unauthorized" }, 401);
+      const id = decodeURIComponent(path.slice("/api/playlists/".length, -"/check-expiry".length));
       const list = await loadPlaylists(env);
       const target = list.find((x) => x.id === id);
       if (!target) return json({ error: "Not found" }, 404);
@@ -188,9 +337,8 @@ export default {
       return json({ ok: true, entry: target });
     }
 
-    // Edit an existing playlist (preserves id & fileId when unchanged)
     if (path.startsWith("/api/playlists/") && request.method === "PUT") {
-      if (!isAuthorized(request, url, env)) return json({ error: "Unauthorized" }, 401);
+      if (!(await isAuthorized(request, url, env))) return json({ error: "Unauthorized" }, 401);
       const id = decodeURIComponent(path.replace("/api/playlists/", ""));
       const list = await loadPlaylists(env);
       const idx = list.findIndex((x) => x.id === id);
@@ -215,7 +363,7 @@ export default {
         existing.url !== updated.url;
 
       if (updated.expSource === "manual") {
-        // Keep user's explicit manual expiry value.
+        // Keep manual override.
       } else if (credsChanged || !existing.expDate) {
         if (updated.type === "xtream" || updated.type === "stalker" || updated.type === "m3u") {
           const exp = await checkPlaylistExpiry(updated);
@@ -240,7 +388,7 @@ export default {
     }
 
     if (path.startsWith("/api/playlists/") && request.method === "DELETE") {
-      if (!isAuthorized(request, url, env)) return json({ error: "Unauthorized" }, 401);
+      if (!(await isAuthorized(request, url, env))) return json({ error: "Unauthorized" }, 401);
       const id = decodeURIComponent(path.replace("/api/playlists/", ""));
       const list = await loadPlaylists(env);
       const target = list.find((x) => x.id === id);
@@ -252,11 +400,15 @@ export default {
     }
 
     return new Response(HTML_PAGE, {
-      headers: { "Content-Type": "text/html; charset=utf-8" },
+      headers: {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "no-store",
+      },
     });
   },
 };
 
+// --- Playlist & Expiry helpers ---
 async function buildPlaylistEntry(id, body, existing, env) {
   const type = String(body.type || existing?.type || "").toLowerCase();
   const rawPid = body.profileId === undefined ? existing?.profileId : Number(body.profileId);
@@ -280,7 +432,6 @@ async function buildPlaylistEntry(id, body, existing, env) {
       entry.expError = "";
       entry.expCheckedAt = Date.now();
     } else if (existing?.expSource === "manual") {
-      // Cleared manual override -> trigger fresh auto check.
       entry.expSource = "";
       entry.expDate = "";
       entry.expStatus = "";
@@ -353,7 +504,6 @@ function applyExpiry(entry, exp) {
     entry.expStatus = exp.expStatus || "";
     entry.expError = "";
   } else {
-    // Keep any previously known date if a transient check failed.
     if (!entry.expDate) entry.expDate = "";
     if (!entry.expStatus) entry.expStatus = "";
     entry.expError = exp.error || "check_failed";
@@ -436,8 +586,7 @@ function stalkerCandidates(portalUrl) {
   } else {
     out.push(`${raw}/portal.php`, `${raw}/server/load.php`, `${raw}/c/server/load.php`);
   }
-  const unique = [...new Set(out)];
-  return unique.map((endpoint) => ({ endpoint, referer: `${origin}/c/` }));
+  return [...new Set(out)].map((endpoint) => ({ endpoint, referer: `${origin}/c/` }));
 }
 
 function looksLikeExpiryValue(v) {
@@ -493,8 +642,8 @@ async function fetchStalkerExpiry(entry) {
     try {
       const baseHeaders = {
         "User-Agent": entry.userAgent || STALKER_UA,
-        "Referer": entry.httpReferer || cand.referer,
-        "Cookie": `mac=${encodeURIComponent(mac)}; stb_lang=en; timezone=UTC`,
+        Referer: entry.httpReferer || cand.referer,
+        Cookie: `mac=${encodeURIComponent(mac)}; stb_lang=en; timezone=UTC`,
         "X-User-Agent": "Model: MAG250; Link: WiFi",
       };
       const hs = await fetchStalkerJson(
@@ -530,10 +679,7 @@ async function fetchStalkerExpiry(entry) {
         "type=account_info&action=get_main_info&JsHttpRequest=1-xml",
         authHeaders,
       );
-      if (account?.js && typeof account.js === "object") {
-        // account_info wins over get_profile when present.
-        flattenObjectStrings(account.js, fields);
-      }
+      if (account?.js && typeof account.js === "object") flattenObjectStrings(account.js, fields);
 
       const expDate = extractStalkerExpiry(fields);
       const status = String(fields.status || fields.account_status || "").trim();
@@ -546,14 +692,22 @@ async function fetchStalkerExpiry(entry) {
   return { ok: false, error: lastErr };
 }
 
-function isAuthorized(request, url, env) {
+// --- Auth & KV helpers ---
+async function isAuthorized(request, url, env) {
   const secret = env.PORTAL_PASSWORD;
   if (!secret) return false;
   const auth = request.headers.get("Authorization") || "";
   const bearer = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
   const headerKey = (request.headers.get("X-Portal-Key") || "").trim();
   const queryKey = (url.searchParams.get("token") || url.searchParams.get("key") || "").trim();
-  return bearer === secret || headerKey === secret || queryKey === secret;
+  const candidate = bearer || headerKey || queryKey;
+  if (!candidate) return false;
+  if (candidate === secret) return true;
+  if (candidate.startsWith("bio_")) {
+    const sess = await env.PORTAL_KV.get(SESSION_PREFIX + candidate);
+    return sess !== null;
+  }
+  return false;
 }
 
 async function loadPlaylists(env) {
@@ -578,103 +732,425 @@ async function loadProfiles(env) {
   }
 }
 
+async function loadWebAuthnCreds(env) {
+  const raw = await env.PORTAL_KV.get(WEBAUTHN_CREDS_KEY);
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
 function json(data, status = 200) {
   return new Response(JSON.stringify(data, null, 2), {
     status,
-    headers: { "Content-Type": "application/json; charset=utf-8" },
+    headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" },
   });
 }
 
+// --- Minimal WebAuthn / CBOR / DER utilities ---
+function b64uEncode(bytes) {
+  let s = "";
+  for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function b64uDecode(str) {
+  if (!str) return new Uint8Array(0);
+  const pad = str.replace(/-/g, "+").replace(/_/g, "/");
+  const full = pad + "=".repeat((4 - (pad.length % 4)) % 4);
+  const bin = atob(full);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function bytesEqual(a, b) {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
+  return diff === 0;
+}
+
+function cborDecode(buf, offset = 0) {
+  const b = buf[offset];
+  const major = b >> 5;
+  let info = b & 0x1f;
+  let pos = offset + 1;
+  const readLen = () => {
+    if (info < 24) return info;
+    if (info === 24) return buf[pos++];
+    if (info === 25) {
+      const v = (buf[pos] << 8) | buf[pos + 1];
+      pos += 2;
+      return v;
+    }
+    if (info === 26) {
+      const v = ((buf[pos] << 24) >>> 0) + (buf[pos + 1] << 16) + (buf[pos + 2] << 8) + buf[pos + 3];
+      pos += 4;
+      return v;
+    }
+    throw new Error("Unsupported CBOR int");
+  };
+  if (major === 0) return { val: readLen(), end: pos };
+  if (major === 1) return { val: -1 - readLen(), end: pos };
+  if (major === 2) {
+    const len = readLen();
+    return { val: buf.slice(pos, pos + len), end: pos + len };
+  }
+  if (major === 3) {
+    const len = readLen();
+    return { val: new TextDecoder().decode(buf.slice(pos, pos + len)), end: pos + len };
+  }
+  if (major === 4) {
+    const len = readLen();
+    const arr = [];
+    for (let i = 0; i < len; i++) {
+      const r = cborDecode(buf, pos);
+      arr.push(r.val);
+      pos = r.end;
+    }
+    return { val: arr, end: pos };
+  }
+  if (major === 5) {
+    const len = readLen();
+    const map = new Map();
+    for (let i = 0; i < len; i++) {
+      const k = cborDecode(buf, pos);
+      const v = cborDecode(buf, k.end);
+      map.set(k.val, v.val);
+      pos = v.end;
+    }
+    return { val: map, end: pos };
+  }
+  if (major === 7) {
+    if (info === 20) return { val: false, end: pos };
+    if (info === 21) return { val: true, end: pos };
+    if (info === 22) return { val: null, end: pos };
+  }
+  throw new Error("Unsupported CBOR type " + major);
+}
+
+function parseAttestationObject(attBytes) {
+  try {
+    const top = cborDecode(attBytes, 0).val;
+    const authData = top.get("authData");
+    if (!(authData instanceof Uint8Array) || authData.length < 55) return null;
+    const rpIdHash = authData.slice(0, 32);
+    const flags = authData[32];
+    if ((flags & 0x40) === 0) return null; // AT flag required
+    const credIdLen = (authData[53] << 8) | authData[54];
+    const credIdBytes = authData.slice(55, 55 + credIdLen);
+    const coseOffset = 55 + credIdLen;
+    const cose = cborDecode(authData, coseOffset).val;
+    // COSE EC2 (2), alg ES256 (-7), crv P-256 (1), x (-2), y (-3)
+    if (cose.get(1) !== 2 || cose.get(3) !== -7 || cose.get(-1) !== 1) return null;
+    const x = cose.get(-2);
+    const y = cose.get(-3);
+    if (!(x instanceof Uint8Array) || !(y instanceof Uint8Array) || x.length !== 32 || y.length !== 32) return null;
+    return {
+      rpIdHash,
+      credId: b64uEncode(credIdBytes),
+      x: b64uEncode(x),
+      y: b64uEncode(y),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function derToP1363(der) {
+  try {
+    if (der[0] !== 0x30) return null;
+    let pos = 2;
+    if (der[1] & 0x80) pos = 2 + (der[1] & 0x7f);
+    if (der[pos++] !== 0x02) return null;
+    const rLen = der[pos++];
+    const r = der.slice(pos, pos + rLen);
+    pos += rLen;
+    if (der[pos++] !== 0x02) return null;
+    const sLen = der[pos++];
+    const s = der.slice(pos, pos + sLen);
+    const out = new Uint8Array(64);
+    const rCopy = r.length > 32 ? r.slice(r.length - 32) : r;
+    const sCopy = s.length > 32 ? s.slice(s.length - 32) : s;
+    out.set(rCopy, 32 - rCopy.length);
+    out.set(sCopy, 64 - sCopy.length);
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+// --- Modern Obsidian & Aurora Glass UI ---
+// NOTE: Avoid escaped regex slashes `\/` inside JS template literals — always use new RegExp()!
 const HTML_PAGE = `<!doctype html>
 <html lang="ar" dir="rtl">
 <head>
 <meta charset="utf-8" />
-<meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>OwnTV Private Playlist Hub</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<meta name="theme-color" content="#0b0d14" />
+<title>OwnTV · Hub</title>
 <style>
-  body{font-family:system-ui,-apple-system,sans-serif;background:#0d1117;color:#e6edf3;max-width:860px;margin:0 auto;padding:18px}
-  h1,h2{margin:0 0 10px}
-  h1{font-size:22px}
-  h2{font-size:18px}
-  .card{background:#161b22;border:1px solid #30363d;border-radius:14px;padding:16px;margin-bottom:14px}
-  label{display:block;font-size:13px;color:#8b949e;margin:10px 0 4px}
-  input,select,textarea,button{width:100%;box-sizing:border-box;padding:10px;border-radius:8px;border:1px solid #30363d;background:#0d1117;color:#e6edf3;font-size:14px}
-  input[type=checkbox]{width:auto;margin-left:6px;transform:scale(1.15)}
-  button{background:#238636;border-color:#2ea043;cursor:pointer;font-weight:600;margin-top:12px}
-  button.sec{background:#21262d;border-color:#30363d;width:auto;margin:0;padding:8px 14px;font-size:13px}
-  button.edit{background:#1f6feb;border-color:#388bfd;width:auto;margin:0;padding:6px 12px;font-size:13px}
-  button.del{background:#b62324;border-color:#da3633;width:auto;margin:0;padding:6px 12px;font-size:13px}
-  button.chk{background:#21262d;border-color:#30363d;width:auto;margin:0;padding:6px 9px;font-size:13px}
-  button:disabled{opacity:.55;cursor:wait}
-  .row{display:flex;gap:10px;flex-wrap:wrap}
-  .row>div{flex:1;min-width:180px}
-  .checks{display:flex;gap:18px;flex-wrap:wrap;margin-top:10px;align-items:center}
-  .checks label{display:flex;align-items:center;margin:0;color:#e6edf3;font-size:14px}
-  .profiles{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
-  .prof{background:#0d1117;border:1px solid #30363d;border-radius:12px;padding:10px 14px;cursor:pointer;display:flex;align-items:center;gap:8px;width:auto;margin:0;font-weight:500;color:#e6edf3}
-  .prof.active{background:#1f6feb;border-color:#388bfd;color:#fff}
-  .count{background:rgba(255,255,255,.14);border-radius:999px;padding:1px 7px;font-size:12px}
-  .item{display:flex;justify-content:space-between;align-items:center;padding:12px 0;border-bottom:1px solid #21262d;gap:12px}
-  .item:last-child{border-bottom:none}
-  .info{flex:1;min-width:0}
-  .actions{display:flex;gap:6px;align-items:center;flex-shrink:0}
-  .badge{display:inline-block;padding:2px 8px;border-radius:999px;background:#1f6feb;font-size:11px;margin-right:4px}
-  .pbadge{display:inline-block;padding:2px 8px;border-radius:999px;background:#30363d;font-size:11px;margin-right:4px;color:#c9d1d9}
-  .exp{font-size:12px;margin-top:4px;display:inline-block;padding:2px 8px;border-radius:6px;background:#21262d;color:#8b949e}
-  .exp.ok{background:rgba(46,160,67,.16);color:#3fb950}
-  .exp.warn{background:rgba(210,153,34,.18);color:#d29922}
-  .exp.bad{background:rgba(248,81,73,.18);color:#f85149}
-  .exp.info{background:rgba(56,139,253,.14);color:#79c0ff}
-  .muted{color:#8b949e;font-size:13px;margin-top:3px}
+  :root{
+    --bg:#0b0d14;
+    --surface:rgba(22,25,35,.82);
+    --surface-2:rgba(30,34,48,.78);
+    --stroke:rgba(255,255,255,.09);
+    --text:#f1f5f9;
+    --muted:#94a3b8;
+    --primary:#4f8cff;
+    --primary-2:#3b75e8;
+    --emerald:#164b36;
+    --emerald-border:#25855c;
+    --emerald-text:#d1fae5;
+    --danger:#ef4444;
+    --warn:#f59e0b;
+    --ok:#22c55e;
+    --cyan:#06b6d4;
+    --violet:#8b5cf6;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;padding:0;min-height:100%;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+  body{
+    background:
+      radial-gradient(620px 420px at 85% -5%, rgba(79,140,255,.16), transparent 60%),
+      radial-gradient(520px 380px at 10% 10%, rgba(139,92,246,.14), transparent 55%),
+      radial-gradient(480px 360px at 50% 100%, rgba(6,182,212,.10), transparent 60%),
+      var(--bg);
+    background-attachment:fixed;
+  }
   .hide{display:none!important}
-  .headRow{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
-  .modalBg{position:fixed;inset:0;background:rgba(0,0,0,.72);display:flex;align-items:flex-start;justify-content:center;padding:16px;overflow-y:auto;z-index:99}
-  .modal{background:#161b22;border:1px solid #30363d;border-radius:14px;padding:18px;width:100%;max-width:560px;margin:24px auto}
+
+  /* Login screen — clean glass card matching requested layout */
+  .loginWrap{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px}
+  .loginCard{
+    width:100%;max-width:420px;background:var(--surface);border:1px solid var(--stroke);
+    border-radius:20px;padding:30px 24px 24px;backdrop-filter:blur(22px);
+    box-shadow:0 24px 60px rgba(0,0,0,.55);
+  }
+  .loginCard h1{margin:0 0 8px;font-size:26px;font-weight:800;letter-spacing:-.2px}
+  .loginSub{margin:0 0 22px;color:var(--muted);font-size:15px}
+  .fieldLabel{display:block;color:var(--muted);font-size:14px;margin:0 0 8px}
+  input,select,textarea{
+    width:100%;padding:13px 14px;border-radius:12px;border:1px solid var(--stroke);
+    background:rgba(9,11,18,.78);color:var(--text);font-size:15px;outline:none;transition:border-color .15s,box-shadow .15s;
+  }
+  input:focus,select:focus,textarea:focus{border-color:var(--primary);box-shadow:0 0 0 3px rgba(79,140,255,.18)}
+  input[type=checkbox]{width:18px;height:18px;accent-color:var(--primary);margin:0;flex-shrink:0}
+  button{
+    width:100%;border:1px solid transparent;border-radius:12px;padding:13px 16px;
+    font-size:15px;font-weight:700;cursor:pointer;color:#fff;transition:transform .08s,opacity .15s,filter .15s;
+  }
+  button:active{transform:scale(.985)}
+  button:disabled{opacity:.55;cursor:wait}
+  .btnPrimary{background:linear-gradient(135deg,#5a95ff,#3b75e8);margin-top:16px}
+  .btnBio{
+    background:linear-gradient(135deg,#18523a,#123f2d);border-color:rgba(52,211,153,.35);
+    color:var(--emerald-text);margin-top:12px;
+  }
+  .forgotRow{margin-top:20px;text-align:right}
+  .forgotLink{color:var(--muted);font-size:14px;text-decoration:underline;cursor:pointer;background:none;border:none;width:auto;padding:4px 0;font-weight:500}
+  .loginMsg{margin-top:12px;font-size:13px;min-height:18px;color:#f87171}
+
+  /* Main App Shell */
+  .shell{max-width:900px;margin:0 auto;padding:16px 14px 96px}
+  .topbar{
+    display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
+    margin-bottom:16px;padding:14px 16px;border-radius:18px;background:var(--surface);
+    border:1px solid var(--stroke);backdrop-filter:blur(18px);
+  }
+  .brand{display:flex;align-items:center;gap:10px}
+  .brandIcon{
+    width:40px;height:40px;border-radius:12px;display:flex;align-items:center;justify-content:center;
+    background:linear-gradient(135deg,#4f8cff,#8b5cf6);font-size:20px;box-shadow:0 8px 20px rgba(79,140,255,.3);
+  }
+  .brandTitle{font-size:18px;font-weight:800;line-height:1.1}
+  .brandSub{font-size:12px;color:var(--muted)}
+  .topActions{display:flex;gap:8px;flex-wrap:wrap}
+  .iconBtn{
+    width:auto;padding:8px 12px;font-size:13px;font-weight:600;border-radius:10px;
+    background:var(--surface-2);border:1px solid var(--stroke);color:var(--text);
+  }
+  .iconBtn.bioOn{border-color:rgba(52,211,153,.4);color:#6ee7b7}
+
+  /* Stats strip */
+  .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:14px}
+  .stat{
+    background:var(--surface);border:1px solid var(--stroke);border-radius:14px;padding:12px 14px;
+    backdrop-filter:blur(14px);
+  }
+  .statVal{font-size:22px;font-weight:800;line-height:1.1}
+  .statLbl{font-size:12px;color:var(--muted);margin-top:2px}
+
+  /* Profiles + Toolbar */
+  .panel{
+    background:var(--surface);border:1px solid var(--stroke);border-radius:18px;padding:14px;
+    margin-bottom:14px;backdrop-filter:blur(16px);
+  }
+  .profiles{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+  .prof{
+    width:auto;padding:9px 14px;border-radius:999px;background:rgba(15,18,28,.85);
+    border:1px solid var(--stroke);color:var(--text);font-size:14px;font-weight:600;
+    display:inline-flex;align-items:center;gap:8px;
+  }
+  .prof.active{
+    background:linear-gradient(135deg,#4f8cff,#6d5dfc);border-color:transparent;color:#fff;
+    box-shadow:0 6px 18px rgba(79,140,255,.32);
+  }
+  .cnt{background:rgba(255,255,255,.16);border-radius:999px;padding:1px 7px;font-size:11px}
+
+  .toolbar{display:flex;gap:8px;align-items:center;margin-bottom:12px;flex-wrap:wrap}
+  .searchBox{flex:1;min-width:180px}
+  .searchBox input{padding:11px 14px;border-radius:12px;font-size:14px}
+  .addBtn{
+    width:auto;padding:11px 16px;border-radius:12px;font-size:14px;
+    background:linear-gradient(135deg,#5a95ff,#6d5dfc);white-space:nowrap;
+  }
+  .chkAllBtn{width:auto;padding:11px 13px;border-radius:12px;font-size:13px;background:var(--surface-2);border:1px solid var(--stroke);white-space:nowrap}
+
+  /* Playlist cards */
+  .cards{display:grid;grid-template-columns:1fr;gap:10px}
+  @media(min-width:680px){.cards{grid-template-columns:1fr 1fr}}
+  .pcard{
+    position:relative;overflow:hidden;border-radius:16px;background:rgba(20,24,36,.88);
+    border:1px solid var(--stroke);padding:14px 16px 12px;display:flex;flex-direction:column;gap:10px;
+    transition:border-color .15s,transform .12s;
+  }
+  .pcard::before{content:"";position:absolute;top:0;right:0;bottom:0;width:4px;background:var(--accent,var(--primary))}
+  .pcard.t-stalker{--accent:#06b6d4}
+  .pcard.t-xtream{--accent:#f59e0b}
+  .pcard.t-m3u,.pcard.t-m3u_file{--accent:#8b5cf6}
+  .phead{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
+  .pname{font-size:17px;font-weight:800;word-break:break-word}
+  .pills{display:flex;gap:5px;flex-wrap:wrap;align-items:center;margin-top:4px}
+  .pill{font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(255,255,255,.08);color:#cbd5e1}
+  .pill.type-stalker{background:rgba(6,182,212,.18);color:#67e8f9}
+  .pill.type-xtream{background:rgba(245,158,11,.18);color:#fcd34d}
+  .pill.type-m3u,.pill.type-m3u_file{background:rgba(139,92,246,.2);color:#c4b5fd}
+  .exp{font-size:12px;font-weight:600;padding:5px 10px;border-radius:10px;background:rgba(255,255,255,.05);color:var(--muted);display:inline-flex;align-items:center;gap:6px;width:fit-content;max-width:100%}
+  .exp.ok{background:rgba(34,197,94,.14);color:#86efac}
+  .exp.warn{background:rgba(245,158,11,.18);color:#fcd34d}
+  .exp.bad{background:rgba(239,68,68,.18);color:#fca5a5}
+  .exp.info{background:rgba(79,140,255,.16);color:#93c5fd}
+  .scopeRow{display:flex;gap:6px;flex-wrap:wrap}
+  .sc{font-size:11px;color:#cbd5e1;background:rgba(255,255,255,.06);padding:2px 8px;border-radius:8px}
+  .pfoot{display:flex;gap:8px;align-items:center;justify-content:flex-end;border-top:1px solid rgba(255,255,255,.06);padding-top:10px;margin-top:auto}
+  .actBtn{width:auto;padding:7px 13px;border-radius:10px;font-size:13px;font-weight:700;border:1px solid var(--stroke);background:rgba(255,255,255,.06);color:var(--text)}
+  .actBtn.edit{background:rgba(79,140,255,.18);border-color:rgba(79,140,255,.4);color:#bfdbfe}
+  .actBtn.del{background:rgba(239,68,68,.16);border-color:rgba(239,68,68,.38);color:#fecaca}
+
+  /* Modal */
+  .modalBg{
+    position:fixed;inset:0;background:rgba(3,5,10,.78);backdrop-filter:blur(6px);
+    display:flex;align-items:flex-start;justify-content:center;padding:14px;overflow-y:auto;z-index:100;
+  }
+  .modal{
+    width:100%;max-width:560px;background:#141824;border:1px solid var(--stroke);
+    border-radius:20px;padding:18px;margin:20px auto;box-shadow:0 24px 60px rgba(0,0,0,.6);
+  }
+  .modalHead{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+  .modalHead h2{margin:0;font-size:18px}
+  .row{display:flex;gap:10px;flex-wrap:wrap}
+  .row>div{flex:1;min-width:170px}
+  .field{margin-top:10px}
+  .checks{display:flex;gap:14px;flex-wrap:wrap;margin-top:12px}
+  .checks label{display:inline-flex;align-items:center;gap:7px;font-size:14px;color:var(--text);cursor:pointer}
   .modalBtns{display:flex;gap:10px;margin-top:16px}
-  .modalBtns button{margin-top:0}
-  .modalBtns button.cancel{background:#21262d;border-color:#30363d;width:auto;padding:10px 20px}
+  .modalBtns .cancel{width:auto;padding:12px 20px;background:var(--surface-2);border:1px solid var(--stroke)}
+  .muted{color:var(--muted);font-size:13px}
+  .toast{
+    position:fixed;bottom:18px;left:50%;transform:translateX(-50%);
+    background:#1e293b;border:1px solid var(--stroke);color:#f8fafc;
+    padding:10px 18px;border-radius:999px;font-size:13px;font-weight:600;
+    box-shadow:0 12px 30px rgba(0,0,0,.5);z-index:150;
+  }
 </style>
 </head>
 <body>
-  <h1>📺 OwnTV Private Playlist Hub</h1>
-  <div id="loginCard" class="card">
-    <label>كلمة المرور / Access Token</label>
-    <input id="token" type="password" placeholder="أدخل الرمز السري" />
-    <button onclick="login()">دخول وتحميل البروفايلات والقوائم</button>
+  <!-- LOGIN VIEW -->
+  <div id="loginCard" class="loginWrap">
+    <div class="loginCard">
+      <h1>دخول</h1>
+      <p class="loginSub">اكتب كلمة المرور اللي اخترتها.</p>
+      <label class="fieldLabel" for="token">كلمة المرور</label>
+      <input id="token" type="password" autocomplete="current-password" onkeydown="if(event.key==='Enter')login()" />
+      <button id="loginBtn" class="btnPrimary" onclick="login()">دخول</button>
+      <button id="bioLoginBtn" class="btnBio" onclick="loginWithBiometric()">دخول بالبصمة / الوجه</button>
+      <div id="loginMsg" class="loginMsg"></div>
+      <div class="forgotRow">
+        <button class="forgotLink" onclick="showForgot()">نسيت كلمة المرور؟</button>
+      </div>
+    </div>
   </div>
 
-  <div id="app" class="hide">
-    <div class="card">
-      <div class="headRow">
-        <h2>👤 اختر البروفايل</h2>
-        <div style="display:flex;gap:8px">
-          <button class="sec" onclick="refreshAll()">تحديث</button>
-          <button class="sec" onclick="logout()">خروج</button>
+  <!-- MAIN HUB VIEW -->
+  <div id="app" class="shell hide">
+    <div class="topbar">
+      <div class="brand">
+        <div class="brandIcon">📺</div>
+        <div>
+          <div class="brandTitle">OwnTV Hub</div>
+          <div class="brandSub">بوابة الاشتراكات الخاصة</div>
         </div>
       </div>
-      <div id="profHint" class="muted"></div>
-      <div id="profiles" class="profiles"></div>
+      <div class="topActions">
+        <button id="bioSetupBtn" class="iconBtn" onclick="registerBiometric()">🔐 تفعيل البصمة</button>
+        <button class="iconBtn" onclick="refreshAll(false)">⟳ تحديث</button>
+        <button class="iconBtn" onclick="logout()">خروج</button>
+      </div>
     </div>
 
-    <div class="card">
-      <h2 id="addTitle">إضافة قائمة جديدة</h2>
-      <label>نوع القائمة</label>
-      <select id="type" onchange="toggleFields()">
-        <option value="stalker">Stalker Portal</option>
-        <option value="xtream">Xtream Codes</option>
-        <option value="m3u">M3U URL</option>
-        <option value="m3u_file">M3U File Upload</option>
-      </select>
-      <label>اسم القائمة</label>
-      <input id="name" placeholder="مثال: اشتراكي الرئيسي" />
+    <div class="stats">
+      <div class="stat"><div class="statVal" id="stTotal">0</div><div class="statLbl">إجمالي القوائم</div></div>
+      <div class="stat"><div class="statVal" id="stProfs">0</div><div class="statLbl">البروفايلات</div></div>
+      <div class="stat"><div class="statVal" id="stSoon" style="color:#fcd34d">0</div><div class="statLbl">قارب على الانتهاء</div></div>
+    </div>
+
+    <div class="panel">
+      <div class="muted" id="profHint"></div>
+      <div class="profiles" id="profiles"></div>
+    </div>
+
+    <div class="toolbar">
+      <div class="searchBox"><input id="search" placeholder="ابحث عن قائمة..." oninput="renderPlaylists()" /></div>
+      <button class="chkAllBtn" id="chkAllBtn" onclick="checkAllExpiry()">🔄 فحص الكل</button>
+      <button class="addBtn" onclick="openAdd()">＋ إضافة قائمة</button>
+    </div>
+
+    <div id="list" class="cards"></div>
+  </div>
+
+  <!-- ADD MODAL -->
+  <div id="addModal" class="modalBg hide" onclick="if(event.target===this)closeAdd()">
+    <div class="modal">
+      <div class="modalHead">
+        <h2 id="addTitle">＋ إضافة قائمة جديدة</h2>
+        <button class="iconBtn" onclick="closeAdd()">✕</button>
+      </div>
+      <div class="field">
+        <label class="fieldLabel">نوع القائمة</label>
+        <select id="type" onchange="toggleFields()">
+          <option value="stalker">Stalker Portal</option>
+          <option value="xtream">Xtream Codes</option>
+          <option value="m3u">M3U URL</option>
+          <option value="m3u_file">M3U File Upload</option>
+        </select>
+      </div>
+      <div class="field">
+        <label class="fieldLabel">اسم القائمة</label>
+        <input id="name" placeholder="مثال: اشتراكي الرئيسي" />
+      </div>
 
       <div id="f_xtream" class="hide">
         <div class="row">
-          <div><label>Server URL</label><input id="xt_server" placeholder="http://server:8080" dir="ltr" /></div>
-          <div><label>Username</label><input id="xt_user" dir="ltr" /></div>
-          <div><label>Password</label><input id="xt_pass" dir="ltr" /></div>
+          <div class="field"><label class="fieldLabel">Server URL</label><input id="xt_server" placeholder="http://server:8080" dir="ltr" /></div>
+          <div class="field"><label class="fieldLabel">Username</label><input id="xt_user" dir="ltr" /></div>
+          <div class="field"><label class="fieldLabel">Password</label><input id="xt_pass" dir="ltr" /></div>
         </div>
-        <label>EPG URL (اختياري)</label><input id="xt_epg" dir="ltr" />
+        <div class="field"><label class="fieldLabel">EPG URL (اختياري)</label><input id="xt_epg" dir="ltr" /></div>
         <div class="checks">
           <label><input id="xt_live" type="checkbox" checked /> Live (بث مباشر)</label>
           <label><input id="xt_movies" type="checkbox" checked /> Movies (أفلام)</label>
@@ -683,8 +1159,8 @@ const HTML_PAGE = `<!doctype html>
       </div>
 
       <div id="f_m3u" class="hide">
-        <label>رابط M3U / M3U8</label><input id="m3u_url" placeholder="https://example.com/playlist.m3u8" dir="ltr" />
-        <label>EPG URL (اختياري)</label><input id="m3u_epg" dir="ltr" />
+        <div class="field"><label class="fieldLabel">رابط M3U / M3U8</label><input id="m3u_url" placeholder="https://example.com/playlist.m3u8" dir="ltr" /></div>
+        <div class="field"><label class="fieldLabel">EPG URL (اختياري)</label><input id="m3u_epg" dir="ltr" /></div>
         <div class="checks">
           <label><input id="m3u_live" type="checkbox" checked /> Live (بث مباشر)</label>
           <label><input id="m3u_movies" type="checkbox" /> Movies (أفلام)</label>
@@ -693,8 +1169,7 @@ const HTML_PAGE = `<!doctype html>
       </div>
 
       <div id="f_m3u_file" class="hide">
-        <label>اختر ملف M3U / M3U8</label>
-        <input id="m3u_file" type="file" accept=".m3u,.m3u8,.txt" />
+        <div class="field"><label class="fieldLabel">اختر ملف M3U / M3U8</label><input id="m3u_file" type="file" accept=".m3u,.m3u8,.txt" /></div>
         <div class="checks">
           <label><input id="m3uf_live" type="checkbox" checked /> Live (بث مباشر)</label>
           <label><input id="m3uf_movies" type="checkbox" /> Movies (أفلام)</label>
@@ -704,13 +1179,13 @@ const HTML_PAGE = `<!doctype html>
 
       <div id="f_stalker">
         <div class="row">
-          <div><label>Portal URL</label><input id="st_url" placeholder="http://portal/c/" dir="ltr" /></div>
-          <div><label>MAC Address</label><input id="st_mac" placeholder="00:1A:79:XX:XX:XX" dir="ltr" /></div>
+          <div class="field"><label class="fieldLabel">Portal URL</label><input id="st_url" placeholder="http://portal/c/" dir="ltr" /></div>
+          <div class="field"><label class="fieldLabel">MAC Address</label><input id="st_mac" placeholder="00:1A:79:XX:XX:XX" dir="ltr" /></div>
         </div>
         <div class="row">
-          <div><label>Serial Number (اختياري)</label><input id="st_sn" dir="ltr" /></div>
-          <div><label>Login (اختياري)</label><input id="st_login" dir="ltr" /></div>
-          <div><label>Password (اختياري)</label><input id="st_pass" dir="ltr" /></div>
+          <div class="field"><label class="fieldLabel">Serial (اختياري)</label><input id="st_sn" dir="ltr" /></div>
+          <div class="field"><label class="fieldLabel">Login (اختياري)</label><input id="st_login" dir="ltr" /></div>
+          <div class="field"><label class="fieldLabel">Password (اختياري)</label><input id="st_pass" dir="ltr" /></div>
         </div>
         <div class="checks">
           <label><input id="st_live" type="checkbox" checked /> Live (بث مباشر)</label>
@@ -720,50 +1195,38 @@ const HTML_PAGE = `<!doctype html>
       </div>
 
       <div class="row">
-        <div><label>User-Agent (اختياري)</label><input id="ua" dir="ltr" /></div>
-        <div><label>Referer (اختياري)</label><input id="ref" dir="ltr" /></div>
+        <div class="field"><label class="fieldLabel">User-Agent (اختياري)</label><input id="ua" dir="ltr" /></div>
+        <div class="field"><label class="fieldLabel">Referer (اختياري)</label><input id="ref" dir="ltr" /></div>
       </div>
-      <button onclick="addPlaylist()">إضافة القائمة لهذا البروفايل</button>
-      <div id="msg" style="margin-top:8px;font-size:13px;color:#3fb950"></div>
-    </div>
-
-    <div class="card">
-      <div class="headRow" style="margin-bottom:6px">
-        <h2 id="listTitle" style="margin:0">القوائم المحفوظة</h2>
-        <button class="sec" id="chkAllBtn" onclick="checkAllExpiry()">🔄 فحص الصلاحية للكل</button>
+      <div id="addMsg" class="loginMsg"></div>
+      <div class="modalBtns">
+        <button id="addSaveBtn" class="btnPrimary" style="margin:0" onclick="addPlaylist()">إضافة القائمة</button>
+        <button class="cancel" onclick="closeAdd()">إلغاء</button>
       </div>
-      <div id="chkMsg" class="muted" style="margin-bottom:6px"></div>
-      <div id="list"></div>
     </div>
   </div>
 
-  <!-- Edit Modal -->
+  <!-- EDIT MODAL -->
   <div id="editModal" class="modalBg hide" onclick="if(event.target===this)closeEdit()">
     <div class="modal">
-      <div class="headRow">
-        <h2>✏️ تعديل القائمة <span id="ed_type_badge" class="badge"></span></h2>
-        <button class="sec" onclick="closeEdit()">✕</button>
+      <div class="modalHead">
+        <h2>✏️ تعديل القائمة <span id="ed_type_badge" class="pill"></span></h2>
+        <button class="iconBtn" onclick="closeEdit()">✕</button>
       </div>
       <input type="hidden" id="ed_id" />
       <input type="hidden" id="ed_type" />
       <div class="row">
-        <div>
-          <label>اسم القائمة</label>
-          <input id="ed_name" />
-        </div>
-        <div>
-          <label>البروفايل</label>
-          <select id="ed_profile"></select>
-        </div>
+        <div class="field"><label class="fieldLabel">اسم القائمة</label><input id="ed_name" /></div>
+        <div class="field"><label class="fieldLabel">البروفايل</label><select id="ed_profile"></select></div>
       </div>
 
       <div id="ed_f_xtream" class="hide">
         <div class="row">
-          <div><label>Server URL</label><input id="ed_xt_server" dir="ltr" /></div>
-          <div><label>Username</label><input id="ed_xt_user" dir="ltr" /></div>
-          <div><label>Password</label><input id="ed_xt_pass" dir="ltr" /></div>
+          <div class="field"><label class="fieldLabel">Server URL</label><input id="ed_xt_server" dir="ltr" /></div>
+          <div class="field"><label class="fieldLabel">Username</label><input id="ed_xt_user" dir="ltr" /></div>
+          <div class="field"><label class="fieldLabel">Password</label><input id="ed_xt_pass" dir="ltr" /></div>
         </div>
-        <label>EPG URL (اختياري)</label><input id="ed_xt_epg" dir="ltr" />
+        <div class="field"><label class="fieldLabel">EPG URL (اختياري)</label><input id="ed_xt_epg" dir="ltr" /></div>
         <div class="checks">
           <label><input id="ed_xt_live" type="checkbox" /> Live (بث مباشر)</label>
           <label><input id="ed_xt_movies" type="checkbox" /> Movies (أفلام)</label>
@@ -772,8 +1235,8 @@ const HTML_PAGE = `<!doctype html>
       </div>
 
       <div id="ed_f_m3u" class="hide">
-        <label>رابط M3U / M3U8</label><input id="ed_m3u_url" dir="ltr" />
-        <label>EPG URL (اختياري)</label><input id="ed_m3u_epg" dir="ltr" />
+        <div class="field"><label class="fieldLabel">رابط M3U / M3U8</label><input id="ed_m3u_url" dir="ltr" /></div>
+        <div class="field"><label class="fieldLabel">EPG URL (اختياري)</label><input id="ed_m3u_epg" dir="ltr" /></div>
         <div class="checks">
           <label><input id="ed_m3u_live" type="checkbox" /> Live (بث مباشر)</label>
           <label><input id="ed_m3u_movies" type="checkbox" /> Movies (أفلام)</label>
@@ -782,8 +1245,7 @@ const HTML_PAGE = `<!doctype html>
       </div>
 
       <div id="ed_f_m3u_file" class="hide">
-        <label>استبدال ملف M3U (اختياري — اتركه فارغاً للإبقاء على الملف الحالي)</label>
-        <input id="ed_m3u_file" type="file" accept=".m3u,.m3u8,.txt" />
+        <div class="field"><label class="fieldLabel">استبدال ملف M3U (اختياري)</label><input id="ed_m3u_file" type="file" accept=".m3u,.m3u8,.txt" /></div>
         <div class="checks">
           <label><input id="ed_m3uf_live" type="checkbox" /> Live (بث مباشر)</label>
           <label><input id="ed_m3uf_movies" type="checkbox" /> Movies (أفلام)</label>
@@ -793,18 +1255,18 @@ const HTML_PAGE = `<!doctype html>
 
       <div id="ed_f_stalker" class="hide">
         <div class="row">
-          <div><label>Portal URL</label><input id="ed_st_url" dir="ltr" /></div>
-          <div><label>MAC Address</label><input id="ed_st_mac" dir="ltr" /></div>
+          <div class="field"><label class="fieldLabel">Portal URL</label><input id="ed_st_url" dir="ltr" /></div>
+          <div class="field"><label class="fieldLabel">MAC Address</label><input id="ed_st_mac" dir="ltr" /></div>
         </div>
         <div class="row">
-          <div><label>Serial Number (اختياري)</label><input id="ed_st_sn" dir="ltr" /></div>
-          <div><label>Login (اختياري)</label><input id="ed_st_login" dir="ltr" /></div>
-          <div><label>Password (اختياري)</label><input id="ed_st_pass" dir="ltr" /></div>
+          <div class="field"><label class="fieldLabel">Serial (اختياري)</label><input id="ed_st_sn" dir="ltr" /></div>
+          <div class="field"><label class="fieldLabel">Login (اختياري)</label><input id="ed_st_login" dir="ltr" /></div>
+          <div class="field"><label class="fieldLabel">Password (اختياري)</label><input id="ed_st_pass" dir="ltr" /></div>
         </div>
         <div class="row">
-          <div><label>Device ID (اختياري)</label><input id="ed_st_d1" dir="ltr" /></div>
-          <div><label>Device ID 2 (اختياري)</label><input id="ed_st_d2" dir="ltr" /></div>
-          <div><label>Signature (اختياري)</label><input id="ed_st_sig" dir="ltr" /></div>
+          <div class="field"><label class="fieldLabel">Device ID</label><input id="ed_st_d1" dir="ltr" /></div>
+          <div class="field"><label class="fieldLabel">Device ID 2</label><input id="ed_st_d2" dir="ltr" /></div>
+          <div class="field"><label class="fieldLabel">Signature</label><input id="ed_st_sig" dir="ltr" /></div>
         </div>
         <div class="checks">
           <label><input id="ed_st_live" type="checkbox" /> Live (بث مباشر)</label>
@@ -814,112 +1276,267 @@ const HTML_PAGE = `<!doctype html>
       </div>
 
       <div class="row">
-        <div><label>User-Agent (اختياري)</label><input id="ed_ua" dir="ltr" /></div>
-        <div><label>Referer (اختياري)</label><input id="ed_ref" dir="ltr" /></div>
+        <div class="field"><label class="fieldLabel">User-Agent (اختياري)</label><input id="ed_ua" dir="ltr" /></div>
+        <div class="field"><label class="fieldLabel">Referer (اختياري)</label><input id="ed_ref" dir="ltr" /></div>
       </div>
-      <label>تاريخ الانتهاء يدوياً (اختياري — اتركه فارغاً للفحص التلقائي)</label>
-      <input id="ed_exp" placeholder="مثال: 2027-05-15" dir="ltr" />
-      <div class="muted" style="margin-top:8px">
-        التعديلات تُحفظ فوراً في كلاود فلير. (لتطبيق التعديل على قائمة مُزامنة مسبقاً داخل التطبيق اضغط «إعادة تعيين المتزامنة» ثم «مزامنة الآن».)
+      <div class="field">
+        <label class="fieldLabel">تاريخ الانتهاء يدوياً (اختياري — اتركه فارغاً للفحص التلقائي)</label>
+        <input id="ed_exp" placeholder="2027-05-15" dir="ltr" />
       </div>
-      <div id="ed_msg" style="margin-top:8px;font-size:13px;color:#f85149"></div>
+      <div id="ed_msg" class="loginMsg"></div>
       <div class="modalBtns">
-        <button id="ed_save_btn" onclick="saveEdit()">حفظ التعديلات</button>
+        <button id="ed_save_btn" class="btnPrimary" style="margin:0" onclick="saveEdit()">حفظ التعديلات</button>
         <button class="cancel" onclick="closeEdit()">إلغاء</button>
       </div>
     </div>
   </div>
 
+  <div id="toast" class="toast hide"></div>
+
 <script>
+const STORAGE_KEY = 'owntv_portal_token';
 const tokenInput = document.getElementById('token');
-tokenInput.value = localStorage.getItem('owntv_portal_token') || '';
+let activeToken = localStorage.getItem(STORAGE_KEY) || '';
+tokenInput.value = '';
 let allProfiles = [];
 let allPlaylists = [];
 let selectedProfile = null;
+let biometricEnabled = false;
+const xtM3uPathRx = new RegExp('/(get|player_api)[.]php', 'i');
+const xtM3uUserRx = new RegExp('username=', 'i');
+
+function toast(text) {
+  const el = document.getElementById('toast');
+  el.textContent = text;
+  el.classList.remove('hide');
+  clearTimeout(window.__toastTimer);
+  window.__toastTimer = setTimeout(function() { el.classList.add('hide'); }, 2800);
+}
+function setLoginMsg(text, ok) {
+  const el = document.getElementById('loginMsg');
+  el.textContent = text || '';
+  el.style.color = ok ? '#6ee7b7' : '#f87171';
+}
+function showForgot() {
+  setLoginMsg('كلمة المرور محفوظة في أسرار GitHub (PORTAL_PASSWORD) وإعدادات Cloudflare Worker.', true);
+}
+function headers() {
+  return { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + activeToken };
+}
+function esc(s) {
+  return String(s || '').replace(/[&<>"']/g, function(c) {
+    return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c];
+  });
+}
+function b64uToBytes(s) {
+  const pad = String(s || '').replace(/-/g, '+').replace(/_/g, '/');
+  const full = pad + '='.repeat((4 - (pad.length % 4)) % 4);
+  const bin = atob(full);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+function bytesToB64u(buf) {
+  const bytes = new Uint8Array(buf);
+  let s = '';
+  for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+  return btoa(s).replace(/[+]/g, '-').replace(/[/]/g, '_').replace(/=+$/, '');
+}
 
 function toggleFields() {
   const t = document.getElementById('type').value;
-  for (const k of ['xtream','m3u','m3u_file','stalker']) {
+  ['xtream', 'm3u', 'm3u_file', 'stalker'].forEach(function(k) {
     document.getElementById('f_' + k).classList.toggle('hide', k !== t);
-  }
+  });
 }
-function headers() {
-  return { 'Content-Type':'application/json', 'Authorization':'Bearer ' + tokenInput.value.trim() };
+function openAdd() {
+  document.getElementById('addTitle').textContent = selectedProfile
+    ? '＋ إضافة قائمة داخل: ' + selectedProfile.name
+    : '＋ إضافة قائمة جديدة';
+  document.getElementById('addMsg').textContent = '';
+  toggleFields();
+  document.getElementById('addModal').classList.remove('hide');
 }
+function closeAdd() { document.getElementById('addModal').classList.add('hide'); }
 function logout() {
-  localStorage.removeItem('owntv_portal_token');
+  activeToken = '';
+  localStorage.removeItem(STORAGE_KEY);
   document.getElementById('app').classList.add('hide');
   document.getElementById('loginCard').classList.remove('hide');
+  setLoginMsg('');
 }
+
 async function login() {
   const tok = tokenInput.value.trim();
-  if (!tok) return;
-  localStorage.setItem('owntv_portal_token', tok);
-  await refreshAll(true);
+  if (!tok) { setLoginMsg('اكتب كلمة المرور أولاً.'); return; }
+  const btn = document.getElementById('loginBtn');
+  btn.disabled = true;
+  setLoginMsg('جارٍ التحقق...', true);
+  try {
+    activeToken = tok;
+    const ok = await refreshAll(true);
+    if (ok) {
+      localStorage.setItem(STORAGE_KEY, tok);
+      tokenInput.value = '';
+      setLoginMsg('');
+    } else {
+      activeToken = '';
+      setLoginMsg('كلمة المرور غير صحيحة.');
+    }
+  } catch (e) {
+    activeToken = '';
+    setLoginMsg('تعذّر الاتصال بالخادم، حاول مرة أخرى.');
+  } finally {
+    btn.disabled = false;
+  }
 }
+
+async function registerBiometric() {
+  if (!window.PublicKeyCredential || !navigator.credentials) {
+    toast('متصفحك لا يدعم البصمة / Passkey');
+    return;
+  }
+  const btn = document.getElementById('bioSetupBtn');
+  btn.disabled = true;
+  try {
+    const r = await fetch('/api/webauthn/register-options', { method: 'POST', headers: headers() });
+    if (!r.ok) { toast('تعذّر تجهيز البصمة'); return; }
+    const opts = await r.json();
+    const pub = {
+      challenge: b64uToBytes(opts.challenge),
+      rp: opts.rp,
+      user: {
+        id: b64uToBytes(opts.user.id),
+        name: opts.user.name,
+        displayName: opts.user.displayName,
+      },
+      pubKeyCredParams: opts.pubKeyCredParams,
+      authenticatorSelection: opts.authenticatorSelection,
+      timeout: opts.timeout,
+      attestation: opts.attestation,
+      excludeCredentials: (opts.excludeCredentials || []).map(function(c) {
+        return { id: b64uToBytes(c.id), type: 'public-key' };
+      }),
+    };
+    const cred = await navigator.credentials.create({ publicKey: pub });
+    if (!cred) { toast('تم إلغاء تفعيل البصمة'); return; }
+    const payload = {
+      id: cred.id,
+      rawId: bytesToB64u(cred.rawId),
+      label: navigator.userAgent.includes('Android') ? 'هاتف أندرويد' : 'جهازي',
+      response: {
+        clientDataJSON: bytesToB64u(cred.response.clientDataJSON),
+        attestationObject: bytesToB64u(cred.response.attestationObject),
+      },
+    };
+    const v = await fetch('/api/webauthn/register-verify', { method: 'POST', headers: headers(), body: JSON.stringify(payload) });
+    if (!v.ok) { toast('تعذّر حفظ البصمة على الخادم'); return; }
+    biometricEnabled = true;
+    updateBioButtons();
+    toast('تم تفعيل الدخول بالبصمة بنجاح ✓');
+  } catch (e) {
+    toast('أُلغيت العملية أو الجهاز لا يدعم البصمة');
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function loginWithBiometric() {
+  if (!window.PublicKeyCredential || !navigator.credentials) {
+    setLoginMsg('متصفحك لا يدعم الدخول بالبصمة.');
+    return;
+  }
+  const btn = document.getElementById('bioLoginBtn');
+  btn.disabled = true;
+  setLoginMsg('جارٍ التحقق بالبصمة...', true);
+  try {
+    const r = await fetch('/api/webauthn/login-options', { method: 'POST' });
+    if (r.status === 404) {
+      setLoginMsg('سجّل دخولك بكلمة المرور مرة واحدة أولاً ثم اضغط «تفعيل البصمة».');
+      return;
+    }
+    if (!r.ok) { setLoginMsg('تعذّر بدء تسجيل الدخول بالبصمة.'); return; }
+    const opts = await r.json();
+    const pub = {
+      challenge: b64uToBytes(opts.challenge),
+      rpId: opts.rpId,
+      allowCredentials: (opts.allowCredentials || []).map(function(c) {
+        return { id: b64uToBytes(c.id), type: 'public-key' };
+      }),
+      userVerification: 'required',
+      timeout: opts.timeout || 60000,
+    };
+    const assertion = await navigator.credentials.get({ publicKey: pub });
+    if (!assertion) { setLoginMsg('تم إلغاء البصمة.'); return; }
+    const payload = {
+      id: assertion.id,
+      rawId: bytesToB64u(assertion.rawId),
+      response: {
+        clientDataJSON: bytesToB64u(assertion.response.clientDataJSON),
+        authenticatorData: bytesToB64u(assertion.response.authenticatorData),
+        signature: bytesToB64u(assertion.response.signature),
+      },
+    };
+    const v = await fetch('/api/webauthn/login-verify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!v.ok) { setLoginMsg('فشل التحقق من البصمة.'); return; }
+    const out = await v.json();
+    activeToken = out.sessionToken;
+    localStorage.setItem(STORAGE_KEY, activeToken);
+    await refreshAll(false);
+    setLoginMsg('');
+    toast('مرحباً بك ✓');
+  } catch (e) {
+    setLoginMsg('تم إلغاء البصمة أو لم تتعرف على الجهاز.');
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function updateBioButtons() {
+  const setupBtn = document.getElementById('bioSetupBtn');
+  if (setupBtn) {
+    setupBtn.textContent = biometricEnabled ? '✅ البصمة مفعّلة' : '🔐 تفعيل البصمة';
+    setupBtn.classList.toggle('bioOn', biometricEnabled);
+  }
+}
+
 async function refreshAll(fromLogin) {
+  if (!activeToken) return false;
   const r = await fetch('/api/playlists', { headers: headers() });
   if (!r.ok) {
-    if (fromLogin) alert('كلمة المرور غير صحيحة');
-    return;
+    if (!fromLogin) { logout(); }
+    return false;
   }
   const data = await r.json();
   allProfiles = data.profiles || [];
   allPlaylists = data.playlists || [];
-  if (selectedProfile && !allProfiles.some(p => p.id === selectedProfile.id)) {
+  biometricEnabled = Boolean(data.biometricEnabled);
+  if (selectedProfile && !allProfiles.some(function(p) { return p.id === selectedProfile.id; })) {
     selectedProfile = null;
-  }
-  if (!selectedProfile && allProfiles.length === 1) {
-    selectedProfile = allProfiles[0];
   }
   document.getElementById('loginCard').classList.add('hide');
   document.getElementById('app').classList.remove('hide');
+  updateBioButtons();
+  renderStats();
   renderProfiles();
   renderPlaylists();
-}
-function selectProfile(id) {
-  selectedProfile = id === null ? null : (allProfiles.find(p => p.id === id) || null);
-  renderProfiles();
-  renderPlaylists();
-}
-function countForProfile(pid) {
-  if (pid === null) return allPlaylists.length;
-  return allPlaylists.filter(p => Number(p.profileId) === pid).length;
-}
-function renderProfiles() {
-  const box = document.getElementById('profiles');
-  const hint = document.getElementById('profHint');
-  if (!allProfiles.length) {
-    hint.textContent = 'لم تصل البروفايلات من التطبيق بعد — افتح التطبيق على التلفزيون واضغط «مزامنة الآن» وستظهر كل بروفايلاتك هنا تلقائياً.';
-  } else {
-    hint.textContent = 'اختر البروفايل الذي تريد إضافة القوائم بداخله:';
-  }
-  const buttons = [
-    \`<button class="prof \${selectedProfile === null ? 'active' : ''}" onclick="selectProfile(null)">الكل / الافتراضي <span class="count">\${countForProfile(null)}</span></button>\`
-  ];
-  for (const p of allProfiles) {
-    const active = selectedProfile && selectedProfile.id === p.id;
-    const icon = p.isKids ? '🧒' : '👤';
-    buttons.push(\`<button class="prof \${active ? 'active' : ''}" onclick="selectProfile(\${p.id})">\${icon} \${esc(p.name)} <span class="count">\${countForProfile(p.id)}</span></button>\`);
-  }
-  box.innerHTML = buttons.join('');
-  document.getElementById('addTitle').textContent = selectedProfile
-    ? 'إضافة قائمة داخل بروفايل: ' + selectedProfile.name
-    : 'إضافة قائمة (تُضاف إلى البروفايل النشط بالتطبيق)';
-  document.getElementById('listTitle').textContent = selectedProfile
-    ? 'القوائم المحفوظة في: ' + selectedProfile.name
-    : 'جميع القوائم المحفوظة';
+  return true;
 }
 
 function parseDaysLeft(val) {
   const s = String(val || '').trim();
-  if (!s) return null;
+  if (!s || s.toLowerCase() === 'unlimited') return null;
   let d = null;
-  if (/^\\d{4}-\\d{2}-\\d{2}/.test(s)) {
+  const iso = new RegExp('^[0-9]{4}-[0-9]{2}-[0-9]{2}');
+  if (iso.test(s)) {
     d = new Date(s.slice(0, 10) + 'T00:00:00Z');
   } else {
-    const m = s.match(/^(\\d{1,2})[./-](\\d{1,2})[./-](\\d{4})/);
-    if (m) d = new Date(\`\${m[3]}-\${m[2].padStart(2,'0')}-\${m[1].padStart(2,'0')}T00:00:00Z\`);
+    const m = s.match(new RegExp('^([0-9]{1,2})[./-]([0-9]{1,2})[./-]([0-9]{4})'));
+    if (m) d = new Date(m[3] + '-' + m[2].padStart(2, '0') + '-' + m[1].padStart(2, '0') + 'T00:00:00Z');
     else {
       const t = Date.parse(s);
       if (!isNaN(t)) d = new Date(t);
@@ -929,82 +1546,98 @@ function parseDaysLeft(val) {
   return Math.ceil((d.getTime() - Date.now()) / 86400000);
 }
 
+function renderStats() {
+  document.getElementById('stTotal').textContent = allPlaylists.length;
+  document.getElementById('stProfs').textContent = allProfiles.length;
+  const soon = allPlaylists.filter(function(p) {
+    const days = parseDaysLeft(p.expDate);
+    return days !== null && days <= 14;
+  }).length;
+  document.getElementById('stSoon').textContent = soon;
+}
+
+function selectProfile(id) {
+  selectedProfile = id === null ? null : (allProfiles.find(function(p) { return p.id === id; }) || null);
+  renderProfiles();
+  renderPlaylists();
+}
+function countForProfile(pid) {
+  if (pid === null) return allPlaylists.length;
+  return allPlaylists.filter(function(p) { return Number(p.profileId) === pid; }).length;
+}
+function renderProfiles() {
+  const box = document.getElementById('profiles');
+  const hint = document.getElementById('profHint');
+  hint.textContent = allProfiles.length
+    ? 'اختر البروفايل لتصفية القوائم أو إضافة قائمة جديدة داخله:'
+    : 'لم تصل بروفايلات من التطبيق بعد — افتح التطبيق واضغط «مزامنة الآن».';
+  const parts = [
+    '<button class="prof ' + (selectedProfile === null ? 'active' : '') + '" onclick="selectProfile(null)">الكل <span class="cnt">' + countForProfile(null) + '</span></button>'
+  ];
+  allProfiles.forEach(function(p) {
+    const act = selectedProfile && selectedProfile.id === p.id;
+    parts.push('<button class="prof ' + (act ? 'active' : '') + '" onclick="selectProfile(' + p.id + ')">' + (p.isKids ? '🧒 ' : '👤 ') + esc(p.name) + ' <span class="cnt">' + countForProfile(p.id) + '</span></button>');
+  });
+  box.innerHTML = parts.join('');
+}
+
 function renderExpiryBadge(p) {
   const val = String(p.expDate || '').trim();
-  const src = p.expSource === 'manual' ? ' (يدوي)' : (p.expSource === 'app' ? ' (من التطبيق)' : '');
-  if (val.toLowerCase() === 'unlimited') {
-    return \`<div class="exp info">♾️ غير محدود\${src}</div>\`;
-  }
+  const src = p.expSource === 'manual' ? ' · يدوي' : (p.expSource === 'app' ? ' · من التطبيق' : '');
+  if (val.toLowerCase() === 'unlimited') return '<div class="exp info">♾️ غير محدود' + src + '</div>';
   if (val) {
     const days = parseDaysLeft(val);
     if (days !== null) {
-      if (days < 0) return \`<div class="exp bad">⛔ منتهي: \${esc(val)} (منذ \${Math.abs(days)} يوم)\${src}</div>\`;
-      if (days <= 14) return \`<div class="exp warn">⚠️ ينتهي: \${esc(val)} (متبقي \${days} يوم)\${src}</div>\`;
-      return \`<div class="exp ok">📅 ينتهي: \${esc(val)} (متبقي \${days} يوم)\${src}</div>\`;
+      if (days < 0) return '<div class="exp bad">⛔ منتهي: ' + esc(val) + ' (منذ ' + Math.abs(days) + ' يوم)' + src + '</div>';
+      if (days <= 14) return '<div class="exp warn">⚠️ ' + esc(val) + ' (متبقي ' + days + ' يوم)' + src + '</div>';
+      return '<div class="exp ok">📅 ' + esc(val) + ' (متبقي ' + days + ' يوم)' + src + '</div>';
     }
-    return \`<div class="exp ok">📅 الصلاحية: \${esc(val)}\${src}</div>\`;
-  }
-  if (p.type === 'm3u' || p.type === 'm3u_file') {
-    return '';
+    return '<div class="exp ok">📅 ' + esc(val) + src + '</div>';
   }
   if (p.expError) {
-    const map = {
-      timeout: 'انتهى وقت الاتصال بالسيرفر',
-      blocked: 'السيرفر رفض فحص كلاود فلير',
-      auth_failed: 'فشل تسجيل الدخول للسيرفر',
-      not_provided: 'السيرفر لا يُرجع تاريخ الانتهاء',
-      unreachable: 'تعذّر الوصول للسيرفر',
-      missing_creds: 'بيانات الدخول غير مكتملة',
-      invalid_response: 'رد غير معروف من السيرفر',
-    };
-    const reason = map[p.expError] || p.expError;
-    return \`<div class="exp">❓ الصلاحية: \${esc(reason)}</div>\`;
+    return '<div class="exp">❓ تعذّر الفحص (' + esc(p.expError) + ')</div>';
   }
-  return \`<div class="exp">⏳ اضغط 🔄 لفحص الصلاحية</div>\`;
+  return '';
 }
 
 function renderPlaylists() {
   const el = document.getElementById('list');
-  const items = selectedProfile
-    ? allPlaylists.filter(p => Number(p.profileId) === selectedProfile.id)
-    : allPlaylists;
+  const q = (document.getElementById('search').value || '').trim().toLowerCase();
+  const items = allPlaylists.filter(function(p) {
+    if (selectedProfile && Number(p.profileId) !== selectedProfile.id) return false;
+    if (q && !(String(p.name || '').toLowerCase().includes(q) || String(p.type || '').toLowerCase().includes(q))) return false;
+    return true;
+  });
   if (!items.length) {
-    el.innerHTML = '<div class="muted">لا توجد قوائم هنا بعد.</div>';
+    el.innerHTML = '<div class="panel muted">لا توجد قوائم مطابقة هنا بعد.</div>';
     return;
   }
-  el.innerHTML = items.map(p => {
-    const profTag = p.profileName ? \`<span class="pbadge">\${esc(p.profileName)}</span>\` : '<span class="pbadge">البروفايل النشط</span>';
-    const scope = (p.type === 'xtream' || p.type === 'stalker' || p.type === 'm3u' || p.type === 'm3u_file')
-      ? \`<div class="muted">\${p.live !== false ? 'Live ✓ ' : ''}\${p.movies ? 'Movies ✓ ' : ''}\${p.series ? 'Series ✓' : ''}</div>\`
-      : '';
-    const isXtM3u = p.type === 'm3u' && /\/(get|player_api)\.php/i.test(p.url || '') && /username=/i.test(p.url || '');
-    const checkBtn = (p.type === 'xtream' || p.type === 'stalker' || isXtM3u)
-      ? \`<button class="chk" title="فحص الصلاحية" onclick="checkOneExpiry('\${esc(p.id)}', this)">🔄</button>\`
-      : '';
-    return \`
-      <div class="item">
-        <div class="info">
-          <div>
-            <strong>\${esc(p.name)}</strong>
-            <span class="badge">\${esc(p.type)}</span>
-            \${profTag}
-          </div>
-          \${renderExpiryBadge(p)}
-          \${scope}
-        </div>
-        <div class="actions">
-          \${checkBtn}
-          <button class="edit" onclick="openEdit('\${esc(p.id)}')">تعديل</button>
-          <button class="del" onclick="del('\${esc(p.id)}')">حذف</button>
-        </div>
-      </div>\`;
+  el.innerHTML = items.map(function(p) {
+    const profTag = p.profileName ? '<span class="pill">' + esc(p.profileName) + '</span>' : '<span class="pill">البروفايل النشط</span>';
+    const isXtM3u = p.type === 'm3u' && xtM3uPathRx.test(p.url || '') && xtM3uUserRx.test(p.url || '');
+    const canCheck = p.type === 'xtream' || p.type === 'stalker' || isXtM3u;
+    const scopes = [];
+    if (p.live !== false) scopes.push('<span class="sc">✓ Live</span>');
+    if (p.movies) scopes.push('<span class="sc">✓ Movies</span>');
+    if (p.series) scopes.push('<span class="sc">✓ Series</span>');
+    return '<div class="pcard t-' + esc(p.type) + '">' +
+      '<div class="phead"><div>' +
+        '<div class="pname">' + esc(p.name) + '</div>' +
+        '<div class="pills"><span class="pill type-' + esc(p.type) + '">' + esc(p.type) + '</span>' + profTag + '</div>' +
+      '</div></div>' +
+      renderExpiryBadge(p) +
+      '<div class="scopeRow">' + scopes.join('') + '</div>' +
+      '<div class="pfoot">' +
+        (canCheck ? '<button class="actBtn" title="فحص الصلاحية" onclick="checkOneExpiry(\\'' + esc(p.id) + '\\', this)">🔄</button>' : '') +
+        '<button class="actBtn edit" onclick="openEdit(\\'' + esc(p.id) + '\\')">تعديل</button>' +
+        '<button class="actBtn del" onclick="del(\\'' + esc(p.id) + '\\')">حذف</button>' +
+      '</div>' +
+    '</div>';
   }).join('');
 }
 
-function esc(s){return String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
-
 function openEdit(id) {
-  const p = allPlaylists.find(x => x.id === id);
+  const p = allPlaylists.find(function(x) { return x.id === id; });
   if (!p) return;
   document.getElementById('ed_id').value = p.id;
   document.getElementById('ed_type').value = p.type;
@@ -1015,17 +1648,15 @@ function openEdit(id) {
   document.getElementById('ed_exp').value = p.expSource === 'manual' ? (p.expDate || '') : '';
   document.getElementById('ed_msg').textContent = '';
 
-  const profSel = document.getElementById('ed_profile');
   const opts = ['<option value="">البروفايل النشط (الافتراضي)</option>'];
-  for (const pr of allProfiles) {
-    const sel = Number(p.profileId) === pr.id ? 'selected' : '';
-    opts.push(\`<option value="\${pr.id}" \${sel}>\${esc(pr.name)}</option>\`);
-  }
-  profSel.innerHTML = opts.join('');
+  allProfiles.forEach(function(pr) {
+    opts.push('<option value="' + pr.id + '"' + (Number(p.profileId) === pr.id ? ' selected' : '') + '>' + esc(pr.name) + '</option>');
+  });
+  document.getElementById('ed_profile').innerHTML = opts.join('');
 
-  for (const k of ['xtream','m3u','m3u_file','stalker']) {
+  ['xtream', 'm3u', 'm3u_file', 'stalker'].forEach(function(k) {
     document.getElementById('ed_f_' + k).classList.toggle('hide', k !== p.type);
-  }
+  });
   if (p.type === 'xtream') {
     document.getElementById('ed_xt_server').value = p.server || '';
     document.getElementById('ed_xt_user').value = p.username || '';
@@ -1060,20 +1691,16 @@ function openEdit(id) {
   }
   document.getElementById('editModal').classList.remove('hide');
 }
-
-function closeEdit() {
-  document.getElementById('editModal').classList.add('hide');
-}
+function closeEdit() { document.getElementById('editModal').classList.add('hide'); }
 
 async function saveEdit() {
   const id = document.getElementById('ed_id').value;
   const type = document.getElementById('ed_type').value;
   const pidRaw = document.getElementById('ed_profile').value;
   const pid = pidRaw ? Number(pidRaw) : null;
-  const prof = pid ? allProfiles.find(pr => pr.id === pid) : null;
-
+  const prof = pid ? allProfiles.find(function(pr) { return pr.id === pid; }) : null;
   const payload = {
-    type,
+    type: type,
     name: document.getElementById('ed_name').value.trim(),
     profileId: pid,
     profileName: prof ? prof.name : '',
@@ -1114,58 +1741,14 @@ async function saveEdit() {
     payload.movies = document.getElementById('ed_st_movies').checked;
     payload.series = document.getElementById('ed_st_series').checked;
   }
-
   const btn = document.getElementById('ed_save_btn');
   btn.disabled = true;
-  btn.textContent = 'جارٍ الحفظ...';
   try {
-    const r = await fetch('/api/playlists/' + encodeURIComponent(id), {
-      method: 'PUT',
-      headers: headers(),
-      body: JSON.stringify(payload),
-    });
-    if (!r.ok) {
-      document.getElementById('ed_msg').textContent = 'فشل حفظ التعديلات';
-      return;
-    }
+    const r = await fetch('/api/playlists/' + encodeURIComponent(id), { method: 'PUT', headers: headers(), body: JSON.stringify(payload) });
+    if (!r.ok) { document.getElementById('ed_msg').textContent = 'فشل حفظ التعديلات.'; return; }
     closeEdit();
     await refreshAll(false);
-  } finally {
-    btn.disabled = false;
-    btn.textContent = 'حفظ التعديلات';
-  }
-}
-
-async function checkOneExpiry(id, btn) {
-  if (btn) { btn.disabled = true; btn.textContent = '…'; }
-  try {
-    await fetch('/api/playlists/' + encodeURIComponent(id) + '/check-expiry', {
-      method: 'POST',
-      headers: headers(),
-    });
-    await refreshAll(false);
-  } finally {
-    if (btn) { btn.disabled = false; btn.textContent = '🔄'; }
-  }
-}
-
-async function checkAllExpiry() {
-  const btn = document.getElementById('chkAllBtn');
-  const msg = document.getElementById('chkMsg');
-  btn.disabled = true;
-  msg.textContent = 'جارٍ فحص الصلاحية لجميع القوائم...';
-  try {
-    const r = await fetch('/api/playlists/check-expiry', {
-      method: 'POST',
-      headers: headers(),
-      body: JSON.stringify({}),
-    });
-    if (r.ok) {
-      msg.textContent = 'اكتمل فحص الصلاحية.';
-      await refreshAll(false);
-    } else {
-      msg.textContent = 'تعذّر فحص الصلاحية.';
-    }
+    toast('تم حفظ التعديلات ✓');
   } finally {
     btn.disabled = false;
   }
@@ -1174,7 +1757,7 @@ async function checkAllExpiry() {
 async function addPlaylist() {
   const type = document.getElementById('type').value;
   const payload = {
-    type,
+    type: type,
     name: document.getElementById('name').value.trim(),
     profileId: selectedProfile ? selectedProfile.id : null,
     profileName: selectedProfile ? selectedProfile.name : '',
@@ -1197,7 +1780,7 @@ async function addPlaylist() {
     payload.series = document.getElementById('m3u_series').checked;
   } else if (type === 'm3u_file') {
     const f = document.getElementById('m3u_file').files[0];
-    if (!f) { alert('اختر ملف M3U أولاً'); return; }
+    if (!f) { document.getElementById('addMsg').textContent = 'اختر ملف M3U أولاً.'; return; }
     payload.fileContent = await f.text();
     payload.live = document.getElementById('m3uf_live').checked;
     payload.movies = document.getElementById('m3uf_movies').checked;
@@ -1212,18 +1795,53 @@ async function addPlaylist() {
     payload.movies = document.getElementById('st_movies').checked;
     payload.series = document.getElementById('st_series').checked;
   }
-  const r = await fetch('/api/playlists', { method:'POST', headers: headers(), body: JSON.stringify(payload) });
-  if (!r.ok) { alert('فشلت الإضافة'); return; }
-  const target = selectedProfile ? (' داخل بروفايل «' + selectedProfile.name + '»') : '';
-  document.getElementById('msg').textContent = 'تمت الإضافة' + target + '! افتح التطبيق أو اضغط «مزامنة الآن».';
-  await refreshAll(false);
+  const btn = document.getElementById('addSaveBtn');
+  btn.disabled = true;
+  try {
+    const r = await fetch('/api/playlists', { method: 'POST', headers: headers(), body: JSON.stringify(payload) });
+    if (!r.ok) { document.getElementById('addMsg').textContent = 'فشلت الإضافة.'; return; }
+    closeAdd();
+    await refreshAll(false);
+    toast('تمت الإضافة ✓');
+  } finally {
+    btn.disabled = false;
+  }
 }
+
+async function checkOneExpiry(id, btn) {
+  if (btn) { btn.disabled = true; btn.textContent = '…'; }
+  try {
+    await fetch('/api/playlists/' + encodeURIComponent(id) + '/check-expiry', { method: 'POST', headers: headers() });
+    await refreshAll(false);
+    toast('تم فحص الصلاحية ✓');
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '🔄'; }
+  }
+}
+
+async function checkAllExpiry() {
+  const btn = document.getElementById('chkAllBtn');
+  btn.disabled = true;
+  toast('جارٍ فحص الصلاحية للكل...');
+  try {
+    await fetch('/api/playlists/check-expiry', { method: 'POST', headers: headers(), body: JSON.stringify({}) });
+    await refreshAll(false);
+    toast('اكتمل فحص الصلاحية ✓');
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 async function del(id) {
   if (!confirm('متأكد من حذف هذه القائمة؟')) return;
-  await fetch('/api/playlists/' + encodeURIComponent(id), { method:'DELETE', headers: headers() });
+  await fetch('/api/playlists/' + encodeURIComponent(id), { method: 'DELETE', headers: headers() });
   await refreshAll(false);
+  toast('تم حذف القائمة');
 }
-if (tokenInput.value) { refreshAll(false); }
+
+if (activeToken) {
+  refreshAll(false);
+}
 </script>
 </body>
 </html>`;
