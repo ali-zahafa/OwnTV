@@ -608,44 +608,6 @@ class EpgViewModel(
     val catchupPlayer: StateFlow<SettingsRepository.CatchupPlayer> = settings.catchupPlayer
         .stateIn(viewModelScope, SharingStarted.Eagerly, SettingsRepository.CatchupPlayer.INTERNAL)
 
-    /** Hand an archive programme to an external app (VLC, MX Player) instead of the in-app player. */
-    fun playCatchupExternal(channel: ChannelEntity, programme: EpgProgrammeEntity) {
-        viewModelScope.launch {
-            val profileId = settings.activeProfileId.first()
-            if (!tv.own.owntv.core.content.AdultCategoryClassifier.allows(profileId, channel.categoryId, profileDao, categoryDao) ||
-                !tv.own.owntv.features.adultfilter.AdultFilterHolder.isChannelAllowed(channel, categoryDao) ||
-                customize.sealsCategory(profileId, channel.categoryId)
-            ) return@launch
-            val url = withContext(kotlinx.coroutines.Dispatchers.IO) { catchupUrlFor(channel, programme) }
-            if (url == null) {
-                _matchSummary.value = EpgMatchSummary.CatchupUnavailable
-                return@launch
-            }
-            val source = withContext(kotlinx.coroutines.Dispatchers.IO) { sourceDao.getById(channel.sourceId) }
-            externalPlayerLauncher.launch(
-                url = url,
-                title = channel.name,
-                subtitle = programme.title,
-                userAgent = source?.userAgent,
-                httpHeaders = tv.own.owntv.core.settings.SourceOverrides.headersWithReferer(channel.httpHeaders, source),
-            )
-        }
-    }
-
-    /** Build the catch-up URL for a [programme] on [channel], or null if the provider can't serve it. */
-    private suspend fun catchupUrlFor(channel: ChannelEntity, programme: EpgProgrammeEntity): String? {
-        val source = sourceDao.getById(channel.sourceId) ?: return null
-        // Stalker archive URLs are minted per-play via create_link; the others are
-        // pure string templates handled by CatchupUrl.
-        if (source.type == SourceType.STALKER) {
-            return channel.remoteId?.let { rid ->
-                runCatching { streamUrlResolver.resolveCatchup(source, rid, programme.startMs, programme.stopMs) }
-                    .onFailure { android.util.Log.w("EpgViewModel", "Stalker catch-up resolve failed channelId=${channel.id}", it) }
-                    .getOrNull()
-            }
-        }
-        return CatchupUrl.forSource(channel, programme, source, settings.resolveCatchupTimeZone(source), xtream)
-    }
     /** True when a programme can be played from the archive: a catch-up channel, already started, and
      *  still inside the channel's archive window. The Guide gates its "Watch from start" button on this. */
     fun canCatchup(channel: ChannelEntity, programme: EpgProgrammeEntity, now: Long): Boolean =
