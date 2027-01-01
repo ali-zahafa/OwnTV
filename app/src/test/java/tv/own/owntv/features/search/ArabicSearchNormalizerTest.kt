@@ -11,7 +11,7 @@ class ArabicSearchNormalizerTest {
         assertEquals("احمد محمد", ArabicSearchNormalizer.normalize("أَحْمَدُ مُحَمَّد"))
         assertEquals("الحياه علي 2026", ArabicSearchNormalizer.normalize("الحَـياة على ٢٠٢٦"))
         assertEquals("امير الاسلام", ArabicSearchNormalizer.normalize("أمير الإسلام"))
-        assertEquals("مسؤول رئيسي", ArabicSearchNormalizer.normalize("مسوول رىيسي"))
+        assertEquals("مسوول رييسي", ArabicSearchNormalizer.normalize("مسؤول رئيسي"))
     }
 
     @Test
