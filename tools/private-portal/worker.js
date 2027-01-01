@@ -111,9 +111,9 @@ export default {
       if (built.error) return json({ error: built.error }, 400);
       const entry = built.entry;
       // Best-effort initial expiry check on creation (unless user provided a manual value).
-      if (entry.expSource !== "manual" && (entry.type === "xtream" || entry.type === "stalker")) {
+      if (entry.expSource !== "manual" && (entry.type === "xtream" || entry.type === "stalker" || entry.type === "m3u")) {
         const exp = await checkPlaylistExpiry(entry);
-        applyExpiry(entry, exp);
+        if (exp.error !== "unsupported") applyExpiry(entry, exp);
       }
       list.push(entry);
       await env.PORTAL_KV.put(MANIFEST_KEY, JSON.stringify(list));
@@ -129,8 +129,9 @@ export default {
       const results = await Promise.all(
         list.map(async (p) => {
           if (p.expSource === "manual" && !force) return { id: p.id, skipped: true };
-          if (p.type !== "xtream" && p.type !== "stalker") return { id: p.id, skipped: true };
+          if (p.type !== "xtream" && p.type !== "stalker" && p.type !== "m3u") return { id: p.id, skipped: true };
           const exp = await checkPlaylistExpiry(p);
+          if (exp.error === "unsupported") return { id: p.id, skipped: true };
           applyExpiry(p, exp);
           return { id: p.id, expDate: p.expDate, expStatus: p.expStatus, expError: p.expError };
         }),
@@ -216,9 +217,9 @@ export default {
       if (updated.expSource === "manual") {
         // Keep user's explicit manual expiry value.
       } else if (credsChanged || !existing.expDate) {
-        if (updated.type === "xtream" || updated.type === "stalker") {
+        if (updated.type === "xtream" || updated.type === "stalker" || updated.type === "m3u") {
           const exp = await checkPlaylistExpiry(updated);
-          applyExpiry(updated, exp);
+          if (exp.error !== "unsupported") applyExpiry(updated, exp);
         } else {
           updated.expDate = "";
           updated.expStatus = "";
@@ -309,6 +310,9 @@ async function buildPlaylistEntry(id, body, existing, env) {
   } else if (type === "m3u") {
     entry.url = String(body.url ?? existing?.url ?? "").trim();
     entry.epgUrl = String(body.epgUrl ?? existing?.epgUrl ?? "").trim();
+    entry.live = body.live !== undefined ? Boolean(body.live) : (existing?.live !== false);
+    entry.movies = body.movies !== undefined ? Boolean(body.movies) : (existing?.movies !== false);
+    entry.series = body.series !== undefined ? Boolean(body.series) : (existing?.series !== false);
   } else if (type === "m3u_file") {
     const content = String(body.fileContent || "");
     if (content.trim()) {
@@ -320,6 +324,9 @@ async function buildPlaylistEntry(id, body, existing, env) {
     } else {
       return { error: "Empty M3U file" };
     }
+    entry.live = body.live !== undefined ? Boolean(body.live) : (existing?.live !== false);
+    entry.movies = body.movies !== undefined ? Boolean(body.movies) : (existing?.movies !== false);
+    entry.series = body.series !== undefined ? Boolean(body.series) : (existing?.series !== false);
   } else if (type === "stalker") {
     entry.portalUrl = String(body.portalUrl ?? existing?.portalUrl ?? "").trim();
     entry.mac = String(body.mac ?? existing?.mac ?? "").trim();
@@ -353,10 +360,27 @@ function applyExpiry(entry, exp) {
   }
 }
 
+function parseXtreamFromM3u(rawUrl) {
+  try {
+    const u = new URL(String(rawUrl || "").trim());
+    const user = u.searchParams.get("username");
+    const pass = u.searchParams.get("password");
+    if (!user || pass === null) return null;
+    if (!/\/get\.php$/i.test(u.pathname) && !/\/player_api\.php$/i.test(u.pathname)) return null;
+    return { server: u.origin, username: user, password: pass };
+  } catch {
+    return null;
+  }
+}
+
 async function checkPlaylistExpiry(entry) {
   try {
     if (entry.type === "xtream") return await fetchXtreamExpiry(entry);
     if (entry.type === "stalker") return await fetchStalkerExpiry(entry);
+    if (entry.type === "m3u") {
+      const xt = parseXtreamFromM3u(entry.url);
+      if (xt) return await fetchXtreamExpiry({ ...entry, ...xt });
+    }
     return { ok: false, error: "unsupported" };
   } catch (e) {
     const msg = String(e?.message || "timeout").slice(0, 60);
@@ -661,11 +685,21 @@ const HTML_PAGE = `<!doctype html>
       <div id="f_m3u" class="hide">
         <label>رابط M3U / M3U8</label><input id="m3u_url" placeholder="https://example.com/playlist.m3u8" dir="ltr" />
         <label>EPG URL (اختياري)</label><input id="m3u_epg" dir="ltr" />
+        <div class="checks">
+          <label><input id="m3u_live" type="checkbox" checked /> Live (بث مباشر)</label>
+          <label><input id="m3u_movies" type="checkbox" /> Movies (أفلام)</label>
+          <label><input id="m3u_series" type="checkbox" /> Series (مسلسلات)</label>
+        </div>
       </div>
 
       <div id="f_m3u_file" class="hide">
         <label>اختر ملف M3U / M3U8</label>
         <input id="m3u_file" type="file" accept=".m3u,.m3u8,.txt" />
+        <div class="checks">
+          <label><input id="m3uf_live" type="checkbox" checked /> Live (بث مباشر)</label>
+          <label><input id="m3uf_movies" type="checkbox" /> Movies (أفلام)</label>
+          <label><input id="m3uf_series" type="checkbox" /> Series (مسلسلات)</label>
+        </div>
       </div>
 
       <div id="f_stalker">
@@ -740,11 +774,21 @@ const HTML_PAGE = `<!doctype html>
       <div id="ed_f_m3u" class="hide">
         <label>رابط M3U / M3U8</label><input id="ed_m3u_url" dir="ltr" />
         <label>EPG URL (اختياري)</label><input id="ed_m3u_epg" dir="ltr" />
+        <div class="checks">
+          <label><input id="ed_m3u_live" type="checkbox" /> Live (بث مباشر)</label>
+          <label><input id="ed_m3u_movies" type="checkbox" /> Movies (أفلام)</label>
+          <label><input id="ed_m3u_series" type="checkbox" /> Series (مسلسلات)</label>
+        </div>
       </div>
 
       <div id="ed_f_m3u_file" class="hide">
         <label>استبدال ملف M3U (اختياري — اتركه فارغاً للإبقاء على الملف الحالي)</label>
         <input id="ed_m3u_file" type="file" accept=".m3u,.m3u8,.txt" />
+        <div class="checks">
+          <label><input id="ed_m3uf_live" type="checkbox" /> Live (بث مباشر)</label>
+          <label><input id="ed_m3uf_movies" type="checkbox" /> Movies (أفلام)</label>
+          <label><input id="ed_m3uf_series" type="checkbox" /> Series (مسلسلات)</label>
+        </div>
       </div>
 
       <div id="ed_f_stalker" class="hide">
@@ -930,10 +974,11 @@ function renderPlaylists() {
   }
   el.innerHTML = items.map(p => {
     const profTag = p.profileName ? \`<span class="pbadge">\${esc(p.profileName)}</span>\` : '<span class="pbadge">البروفايل النشط</span>';
-    const scope = (p.type === 'xtream' || p.type === 'stalker')
+    const scope = (p.type === 'xtream' || p.type === 'stalker' || p.type === 'm3u' || p.type === 'm3u_file')
       ? \`<div class="muted">\${p.live !== false ? 'Live ✓ ' : ''}\${p.movies ? 'Movies ✓ ' : ''}\${p.series ? 'Series ✓' : ''}</div>\`
       : '';
-    const checkBtn = (p.type === 'xtream' || p.type === 'stalker')
+    const isXtM3u = p.type === 'm3u' && /\/(get|player_api)\.php/i.test(p.url || '') && /username=/i.test(p.url || '');
+    const checkBtn = (p.type === 'xtream' || p.type === 'stalker' || isXtM3u)
       ? \`<button class="chk" title="فحص الصلاحية" onclick="checkOneExpiry('\${esc(p.id)}', this)">🔄</button>\`
       : '';
     return \`
@@ -992,8 +1037,14 @@ function openEdit(id) {
   } else if (p.type === 'm3u') {
     document.getElementById('ed_m3u_url').value = p.url || '';
     document.getElementById('ed_m3u_epg').value = p.epgUrl || '';
+    document.getElementById('ed_m3u_live').checked = p.live !== false;
+    document.getElementById('ed_m3u_movies').checked = Boolean(p.movies);
+    document.getElementById('ed_m3u_series').checked = Boolean(p.series);
   } else if (p.type === 'm3u_file') {
     document.getElementById('ed_m3u_file').value = '';
+    document.getElementById('ed_m3uf_live').checked = p.live !== false;
+    document.getElementById('ed_m3uf_movies').checked = Boolean(p.movies);
+    document.getElementById('ed_m3uf_series').checked = Boolean(p.series);
   } else if (p.type === 'stalker') {
     document.getElementById('ed_st_url').value = p.portalUrl || '';
     document.getElementById('ed_st_mac').value = p.mac || '';
@@ -1041,9 +1092,15 @@ async function saveEdit() {
   } else if (type === 'm3u') {
     payload.url = document.getElementById('ed_m3u_url').value.trim();
     payload.epgUrl = document.getElementById('ed_m3u_epg').value.trim();
+    payload.live = document.getElementById('ed_m3u_live').checked;
+    payload.movies = document.getElementById('ed_m3u_movies').checked;
+    payload.series = document.getElementById('ed_m3u_series').checked;
   } else if (type === 'm3u_file') {
     const f = document.getElementById('ed_m3u_file').files[0];
     if (f) payload.fileContent = await f.text();
+    payload.live = document.getElementById('ed_m3uf_live').checked;
+    payload.movies = document.getElementById('ed_m3uf_movies').checked;
+    payload.series = document.getElementById('ed_m3uf_series').checked;
   } else if (type === 'stalker') {
     payload.portalUrl = document.getElementById('ed_st_url').value.trim();
     payload.mac = document.getElementById('ed_st_mac').value.trim();
@@ -1135,10 +1192,16 @@ async function addPlaylist() {
   } else if (type === 'm3u') {
     payload.url = document.getElementById('m3u_url').value.trim();
     payload.epgUrl = document.getElementById('m3u_epg').value.trim();
+    payload.live = document.getElementById('m3u_live').checked;
+    payload.movies = document.getElementById('m3u_movies').checked;
+    payload.series = document.getElementById('m3u_series').checked;
   } else if (type === 'm3u_file') {
     const f = document.getElementById('m3u_file').files[0];
     if (!f) { alert('اختر ملف M3U أولاً'); return; }
     payload.fileContent = await f.text();
+    payload.live = document.getElementById('m3uf_live').checked;
+    payload.movies = document.getElementById('m3uf_movies').checked;
+    payload.series = document.getElementById('m3uf_series').checked;
   } else if (type === 'stalker') {
     payload.portalUrl = document.getElementById('st_url').value.trim();
     payload.mac = document.getElementById('st_mac').value.trim();
