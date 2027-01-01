@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="arabic_kb_space">مسافة</string>
+    <string name="arabic_kb_clear">مسح</string>
+    <string name="arabic_kb_search">بحث</string>
+
+    <string name="privacy_note_title">خصوصية Ali TV والاتصالات الخارجية</string>
+    <string name="privacy_note_body">تطبيق Ali TV لا يحتوي على أي تتبع أو تحليلات أو إعلانات. لا يتم أي اتصال خارجي إلا للميزات التي تفعّلها أو تضبطها بنفسك: قوائم IPTV وEPG الخاصة بك، بيانات TMDB الاختيارية (موقوفة افتراضياً)، الطقس الاختياري (موقوف افتراضياً)، فحص التحديثات الاختياري (موقوف افتراضياً)، وبوابة Ali TV Hub الخاصة بك عند ربطها عبر QR.</string>
+</resources>

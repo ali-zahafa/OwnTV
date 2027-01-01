@@ -23,10 +23,16 @@
 const MANIFEST_KEY = "playlists_json";
 const PROFILES_KEY = "app_profiles_json";
 const WEBAUTHN_CREDS_KEY = "webauthn_creds_json";
+const DEVICE_TOKENS_KEY = "device_tokens_json";
+const DEVICE_TOKEN_PREFIX = "dev_tok:";
+const FILE_TOKEN_PREFIX = "file_tok:";
+const PAIR_PREFIX = "wa_pair:";
 const CHALLENGE_PREFIX = "wa_chal:";
 const SESSION_PREFIX = "wa_sess:";
 const FILE_PREFIX = "m3u_file:";
 const SESSION_TTL_SECS = 60 * 60 * 24 * 30; // 30 days
+const PAIR_TTL_SECS = 300; // 5 minutes
+const FILE_TOKEN_TTL_SECS = 60 * 60 * 24 * 7; // 7 days
 
 const STALKER_UA =
   "Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3 (KHTML, like Gecko) MAG200 stbapp ver: 2 rev: 250 Safari/533.3";
@@ -60,8 +66,8 @@ export default {
       const existing = await loadWebAuthnCreds(env);
       return json({
         challenge,
-        rp: { name: "OwnTV Playlist Hub", id: url.hostname },
-        user: { id: userId, name: "owner", displayName: "OwnTV Owner" },
+        rp: { name: "Ali TV Hub", id: url.hostname },
+        user: { id: userId, name: "owner", displayName: "Ali TV Owner" },
         pubKeyCredParams: [{ type: "public-key", alg: -7 }],
         authenticatorSelection: {
           authenticatorAttachment: "platform",
@@ -198,14 +204,109 @@ export default {
       return json({ ok: true, sessionToken });
     }
 
+    // --- QR Device Pairing & Revocable Device Tokens (read-only sync scope) ---
+    if (path === "/api/pair/start" && request.method === "POST") {
+      const code = generatePairCode();
+      const pollSecret = b64uEncode(crypto.getRandomValues(new Uint8Array(24)));
+      await env.PORTAL_KV.put(
+        PAIR_PREFIX + code,
+        JSON.stringify({ status: "pending", pollSecret, createdAt: Date.now() }),
+        { expirationTtl: PAIR_TTL_SECS },
+      );
+      return json({
+        code,
+        pollSecret,
+        pairUrl: `${url.origin}/pair?code=${code}`,
+        expiresIn: PAIR_TTL_SECS,
+      });
+    }
+
+    if (path === "/api/pair/poll" && request.method === "GET") {
+      const code = (url.searchParams.get("code") || "").trim().toUpperCase();
+      const secret = (url.searchParams.get("secret") || "").trim();
+      if (!code || !secret) return json({ error: "Missing code or secret" }, 400);
+      const raw = await env.PORTAL_KV.get(PAIR_PREFIX + code);
+      if (!raw) return json({ status: "expired" }, 404);
+      const rec = JSON.parse(raw);
+      if (rec.pollSecret !== secret) return json({ error: "Forbidden" }, 403);
+      if (rec.status !== "approved" || !rec.deviceToken) {
+        return json({ status: "pending" });
+      }
+      // One-time pickup: remove the pairing record as soon as the TV receives its token.
+      await env.PORTAL_KV.delete(PAIR_PREFIX + code);
+      return json({
+        status: "approved",
+        manifestUrl: `${url.origin}/api/manifest`,
+        deviceToken: rec.deviceToken,
+        deviceId: rec.deviceId,
+        label: rec.label || "Ali TV",
+      });
+    }
+
+    if (path === "/api/pair/approve" && request.method === "POST") {
+      if ((await authRole(request, url, env)).role !== "admin") return json({ error: "Unauthorized" }, 401);
+      const body = await request.json().catch(() => ({}));
+      const code = String(body.code || "").trim().toUpperCase();
+      const label = String(body.label || "Ali TV").trim().slice(0, 48) || "Ali TV";
+      if (!code) return json({ error: "Missing pairing code" }, 400);
+      const raw = await env.PORTAL_KV.get(PAIR_PREFIX + code);
+      if (!raw) return json({ error: "Pairing code expired or invalid" }, 404);
+      const rec = JSON.parse(raw);
+      if (rec.status === "approved") return json({ error: "Already approved" }, 409);
+
+      const deviceId = "devid_" + Date.now() + "_" + b64uEncode(crypto.getRandomValues(new Uint8Array(4)));
+      const deviceToken = "dev_" + b64uEncode(crypto.getRandomValues(new Uint8Array(24)));
+      const preview = deviceToken.slice(0, 8) + "…" + deviceToken.slice(-4);
+      await env.PORTAL_KV.put(DEVICE_TOKEN_PREFIX + deviceToken, JSON.stringify({ deviceId, label, createdAt: Date.now() }));
+      const devices = await loadDevices(env);
+      devices.push({ id: deviceId, label, preview, token: deviceToken, createdAt: Date.now(), lastSeenAt: 0 });
+      await env.PORTAL_KV.put(DEVICE_TOKENS_KEY, JSON.stringify(devices));
+
+      rec.status = "approved";
+      rec.deviceId = deviceId;
+      rec.deviceToken = deviceToken;
+      rec.label = label;
+      rec.approvedAt = Date.now();
+      await env.PORTAL_KV.put(PAIR_PREFIX + code, JSON.stringify(rec), { expirationTtl: 120 });
+      return json({ ok: true, device: { id: deviceId, label, preview, createdAt: Date.now() } });
+    }
+
+    if (path === "/api/devices" && request.method === "GET") {
+      if ((await authRole(request, url, env)).role !== "admin") return json({ error: "Unauthorized" }, 401);
+      const devices = await loadDevices(env);
+      return json({
+        devices: devices.map((d) => ({
+          id: d.id,
+          label: d.label,
+          preview: d.preview,
+          createdAt: d.createdAt || 0,
+          lastSeenAt: d.lastSeenAt || 0,
+        })),
+      });
+    }
+
+    if (path.startsWith("/api/devices/") && request.method === "DELETE") {
+      if ((await authRole(request, url, env)).role !== "admin") return json({ error: "Unauthorized" }, 401);
+      const id = decodeURIComponent(path.replace("/api/devices/", ""));
+      const devices = await loadDevices(env);
+      const target = devices.find((d) => d.id === id);
+      if (target && target.token) {
+        await env.PORTAL_KV.delete(DEVICE_TOKEN_PREFIX + target.token);
+      }
+      await env.PORTAL_KV.put(DEVICE_TOKENS_KEY, JSON.stringify(devices.filter((d) => d.id !== id)));
+      return json({ ok: true });
+    }
+
     // --- Core API endpoints ---
     if (path === "/api/profiles" && request.method === "GET") {
-      if (!(await isAuthorized(request, url, env))) return json({ error: "Unauthorized" }, 401);
+      const auth = await authRole(request, url, env);
+      if (auth.role !== "admin" && auth.role !== "device") return json({ error: "Unauthorized" }, 401);
       return json({ profiles: await loadProfiles(env) });
     }
 
     if (path === "/api/profiles" && request.method === "POST") {
-      if (!(await isAuthorized(request, url, env))) return json({ error: "Unauthorized" }, 401);
+      const auth = await authRole(request, url, env);
+      if (auth.role !== "admin" && auth.role !== "device") return json({ error: "Unauthorized" }, 401);
       const body = await request.json().catch(() => ({}));
       const raw = Array.isArray(body.profiles) ? body.profiles : [];
       const cleaned = raw
@@ -221,17 +322,24 @@ export default {
     }
 
     if (path === "/api/manifest" && request.method === "GET") {
-      if (!(await isAuthorized(request, url, env))) {
+      const auth = await authRole(request, url, env);
+      if (auth.role !== "admin" && auth.role !== "device") {
         return json({ error: "Unauthorized" }, 401);
       }
+      // Never embed PORTAL_PASSWORD inside m3u_file URLs!
+      // Paired devices reuse their own revocable dev_* token; admin callers get a short-lived read-only m3f_* token.
+      let fileToken = auth.role === "device" ? auth.token : "";
+      if (!fileToken) {
+        fileToken = "m3f_" + b64uEncode(crypto.getRandomValues(new Uint8Array(18)));
+        await env.PORTAL_KV.put(FILE_TOKEN_PREFIX + fileToken, "1", { expirationTtl: FILE_TOKEN_TTL_SECS });
+      }
       const list = await loadPlaylists(env);
-      const token = env.PORTAL_PASSWORD || "";
       const out = list.map((p) => {
         if (p.type === "m3u_file" && p.fileId) {
           return {
             ...p,
             type: "m3u",
-            url: `${url.origin}/api/files/${encodeURIComponent(p.fileId)}.m3u?token=${encodeURIComponent(token)}`,
+            url: `${url.origin}/api/files/${encodeURIComponent(p.fileId)}.m3u?token=${encodeURIComponent(fileToken)}`,
           };
         }
         return p;
@@ -240,7 +348,8 @@ export default {
     }
 
     if (path.startsWith("/api/files/") && request.method === "GET") {
-      if (!(await isAuthorized(request, url, env))) {
+      const auth = await authRole(request, url, env);
+      if (auth.role === "none") {
         return new Response("Unauthorized", { status: 401 });
       }
       const fileId = decodeURIComponent(path.replace("/api/files/", "").replace(/\.m3u8?$/i, ""));
@@ -252,12 +361,14 @@ export default {
     }
 
     if (path === "/api/playlists" && request.method === "GET") {
-      if (!(await isAuthorized(request, url, env))) return json({ error: "Unauthorized" }, 401);
+      if ((await authRole(request, url, env)).role !== "admin") return json({ error: "Unauthorized" }, 401);
       const creds = await loadWebAuthnCreds(env);
+      const devices = await loadDevices(env);
       return json({
         profiles: await loadProfiles(env),
         playlists: await loadPlaylists(env),
         biometricEnabled: creds.length > 0,
+        deviceCount: devices.length,
       });
     }
 
@@ -298,7 +409,8 @@ export default {
     }
 
     if (path === "/api/expiry" && request.method === "POST") {
-      if (!(await isAuthorized(request, url, env))) return json({ error: "Unauthorized" }, 401);
+      const auth = await authRole(request, url, env);
+      if (auth.role !== "admin" && auth.role !== "device") return json({ error: "Unauthorized" }, 401);
       const body = await request.json().catch(() => ({}));
       const items = Array.isArray(body.items) ? body.items : body.id ? [body] : [];
       const list = await loadPlaylists(env);
@@ -693,21 +805,51 @@ async function fetchStalkerExpiry(entry) {
 }
 
 // --- Auth & KV helpers ---
-async function isAuthorized(request, url, env) {
+async function authRole(request, url, env) {
   const secret = env.PORTAL_PASSWORD;
-  if (!secret) return false;
   const auth = request.headers.get("Authorization") || "";
   const bearer = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
   const headerKey = (request.headers.get("X-Portal-Key") || "").trim();
   const queryKey = (url.searchParams.get("token") || url.searchParams.get("key") || "").trim();
   const candidate = bearer || headerKey || queryKey;
-  if (!candidate) return false;
-  if (candidate === secret) return true;
+  if (!candidate) return { role: "none", token: "" };
+  if (secret && candidate === secret) return { role: "admin", token: candidate };
   if (candidate.startsWith("bio_")) {
     const sess = await env.PORTAL_KV.get(SESSION_PREFIX + candidate);
-    return sess !== null;
+    if (sess !== null) return { role: "admin", token: candidate };
   }
-  return false;
+  if (candidate.startsWith("dev_")) {
+    const dev = await env.PORTAL_KV.get(DEVICE_TOKEN_PREFIX + candidate);
+    if (dev !== null) return { role: "device", token: candidate };
+  }
+  if (candidate.startsWith("m3f_")) {
+    const ft = await env.PORTAL_KV.get(FILE_TOKEN_PREFIX + candidate);
+    if (ft !== null) return { role: "file", token: candidate };
+  }
+  return { role: "none", token: "" };
+}
+
+async function isAuthorized(request, url, env) {
+  return (await authRole(request, url, env)).role === "admin";
+}
+
+function generatePairCode() {
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const bytes = crypto.getRandomValues(new Uint8Array(6));
+  let code = "";
+  for (let i = 0; i < 6; i++) code += alphabet[bytes[i] % alphabet.length];
+  return code;
+}
+
+async function loadDevices(env) {
+  const raw = await env.PORTAL_KV.get(DEVICE_TOKENS_KEY);
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
 }
 
 async function loadPlaylists(env) {
@@ -892,7 +1034,7 @@ const HTML_PAGE = `<!doctype html>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
 <meta name="theme-color" content="#0b0d14" />
-<title>OwnTV · Hub</title>
+<title>Ali TV · Hub</title>
 <style>
   :root{
     --bg:#0b0d14;
@@ -1092,11 +1234,12 @@ const HTML_PAGE = `<!doctype html>
       <div class="brand">
         <div class="brandIcon">📺</div>
         <div>
-          <div class="brandTitle">OwnTV Hub</div>
+          <div class="brandTitle">Ali TV Hub</div>
           <div class="brandSub">بوابة الاشتراكات الخاصة</div>
         </div>
       </div>
       <div class="topActions">
+        <button id="devicesBtn" class="iconBtn" onclick="openDevices()">📱 الأجهزة</button>
         <button id="bioSetupBtn" class="iconBtn" onclick="registerBiometric()">🔐 تفعيل البصمة</button>
         <button class="iconBtn" onclick="refreshAll(false)">⟳ تحديث</button>
         <button class="iconBtn" onclick="logout()">خروج</button>
@@ -1287,6 +1430,27 @@ const HTML_PAGE = `<!doctype html>
       <div class="modalBtns">
         <button id="ed_save_btn" class="btnPrimary" style="margin:0" onclick="saveEdit()">حفظ التعديلات</button>
         <button class="cancel" onclick="closeEdit()">إلغاء</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- DEVICES & QR PAIRING MODAL -->
+  <div id="devicesModal" class="modalBg hide" onclick="if(event.target===this)closeDevices()">
+    <div class="modal">
+      <div class="modalHead">
+        <h2>📱 الأجهزة المرتبطة وربط التلفزيون</h2>
+        <button class="iconBtn" onclick="closeDevices()">✕</button>
+      </div>
+      <p class="muted" style="margin-top:0">كل تلفزيون يحصل على مفتاح مزامنة خاص للقراءة فقط (يمكن إلغاؤه فوراً بدون تغيير كلمة مرور البوابة).</p>
+      <div class="row" style="margin-bottom:12px">
+        <div class="field"><label class="fieldLabel">كود الربط (من شاشة التلفزيون)</label><input id="pair_code" placeholder="مثال: K7P4W2" dir="ltr" style="text-transform:uppercase;letter-spacing:2px;font-weight:700" /></div>
+        <div class="field"><label class="fieldLabel">اسم الجهاز</label><input id="pair_label" placeholder="مثال: تلفزيون الصالة" value="Ali TV" /></div>
+      </div>
+      <button id="pairApproveBtn" class="btnPrimary" style="margin:0 0 12px" onclick="approvePair()">✓ ربط التلفزيون الآن</button>
+      <div id="pairMsg" class="loginMsg" style="margin-bottom:12px"></div>
+      <div style="border-top:1px solid var(--stroke);padding-top:12px">
+        <div class="fieldLabel" style="margin-bottom:8px">الأجهزة المتصلة حالياً</div>
+        <div id="devicesList" class="muted">جارٍ التحميل...</div>
       </div>
     </div>
   </div>
@@ -1520,6 +1684,10 @@ async function refreshAll(fromLogin) {
   }
   document.getElementById('loginCard').classList.add('hide');
   document.getElementById('app').classList.remove('hide');
+  if (pendingPairCode) {
+    var codeToOpen = pendingPairCode;
+    if (typeof openDevices === 'function') openDevices(codeToOpen);
+  }
   updateBioButtons();
   renderStats();
   renderProfiles();
@@ -1839,8 +2007,77 @@ async function del(id) {
   toast('تم حذف القائمة');
 }
 
+let pendingPairCode = (new URLSearchParams(window.location.search)).get('code') || '';
+function openDevices(prefillCode) {
+  document.getElementById('pairMsg').textContent = '';
+  if (prefillCode) document.getElementById('pair_code').value = prefillCode.toUpperCase();
+  document.getElementById('devicesModal').classList.remove('hide');
+  loadDevicesList();
+}
+function closeDevices() { document.getElementById('devicesModal').classList.add('hide'); }
+
+async function loadDevicesList() {
+  const el = document.getElementById('devicesList');
+  el.textContent = 'جارٍ التحميل...';
+  const r = await fetch('/api/devices', { headers: headers() });
+  if (!r.ok) { el.textContent = 'تعذّر تحميل الأجهزة.'; return; }
+  const data = await r.json();
+  const list = data.devices || [];
+  if (!list.length) { el.textContent = 'لا توجد أجهزة مرتبطة بعد. امسح كود QR من التطبيق.'; return; }
+  el.innerHTML = list.map(function(d) {
+    return '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px;border:1px solid var(--stroke);border-radius:12px;margin-bottom:8px;background:var(--surface-2)">' +
+      '<div><div style="font-weight:700;color:var(--text)">' + esc(d.label) + '</div>' +
+      '<div class="muted" dir="ltr" style="font-size:12px">' + esc(d.preview) + '</div></div>' +
+      '<button class="actBtn del" onclick="revokeDevice(\\'' + esc(d.id) + '\\')">إلغاء</button>' +
+      '</div>';
+  }).join('');
+}
+
+async function approvePair() {
+  const code = document.getElementById('pair_code').value.trim().toUpperCase();
+  const label = document.getElementById('pair_label').value.trim() || 'Ali TV';
+  const msg = document.getElementById('pairMsg');
+  if (!code) { msg.style.color = '#f87171'; msg.textContent = 'أدخل كود الربط أولاً.'; return; }
+  const btn = document.getElementById('pairApproveBtn');
+  btn.disabled = true;
+  try {
+    const r = await fetch('/api/pair/approve', {
+      method: 'POST',
+      headers: headers(),
+      body: JSON.stringify({ code: code, label: label }),
+    });
+    const out = await r.json().catch(function() { return {}; });
+    if (!r.ok) {
+      msg.style.color = '#f87171';
+      msg.textContent = r.status === 404 ? 'الكود منتهي الصلاحية أو غير صحيح.' : (out.error || 'فشل الربط.');
+      return;
+    }
+    msg.style.color = '#6ee7b7';
+    msg.textContent = 'تم ربط التلفزيون بنجاح ✓ — سيتصل تلقائياً خلال ثوانٍ.';
+    document.getElementById('pair_code').value = '';
+    pendingPairCode = '';
+    if (history.replaceState && window.location.search) history.replaceState(null, '', '/');
+    await loadDevicesList();
+    toast('تم ربط الجهاز بنجاح ✓');
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function revokeDevice(id) {
+  if (!confirm('إلغاء وصول هذا الجهاز فوراً؟')) return;
+  const r = await fetch('/api/devices/' + encodeURIComponent(id), { method: 'DELETE', headers: headers() });
+  if (r.ok) { toast('تم إلغاء الجهاز'); await loadDevicesList(); }
+}
+
+if (pendingPairCode) {
+  setLoginMsg('سجّل دخولك أولاً (بالبصمة أو كلمة المرور) للموافقة على ربط الكود: ' + pendingPairCode.toUpperCase(), true);
+}
+
 if (activeToken) {
-  refreshAll(false);
+  refreshAll(false).then(function(ok) {
+    if (ok && pendingPairCode) openDevices(pendingPairCode);
+  });
 }
 </script>
 </body>

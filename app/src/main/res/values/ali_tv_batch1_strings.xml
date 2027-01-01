@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="arabic_kb_space">Space</string>
+    <string name="arabic_kb_clear">Clear</string>
+    <string name="arabic_kb_search">Search</string>
+
+    <string name="privacy_note_title">Ali TV Network &amp; Privacy</string>
+    <string name="privacy_note_body">Ali TV has no telemetry, analytics, or ads. External network connections occur only for features you enable or configure: your own IPTV playlists/EPG, optional TMDB metadata (off by default), optional weather (off by default), optional update check (off by default), and your private Ali TV Hub portal if paired via QR.</string>
+</resources>

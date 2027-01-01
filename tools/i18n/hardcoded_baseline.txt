@@ -218,6 +218,30 @@
 1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalConfig.kt	name
 1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalConfig.kt	profiles
 1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalConfig.kt	rev
+2	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalPairing.kt	\0
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalPairing.kt	$base/api/pair/poll?code=${java.net.URLEncoder.encode(session.code, "UTF-8")}
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalPairing.kt	$base/api/pair/start
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalPairing.kt	&secret=${java.net.URLEncoder.encode(session.pollSecret, "UTF-8")}
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalPairing.kt	/api/manifest
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalPairing.kt	Ali TV
+2	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalPairing.kt	HTTP ${resp.code}
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalPairing.kt	Invalid pairing response
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalPairing.kt	Missing token in response
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalPairing.kt	Network error
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalPairing.kt	Portal URL is empty
+2	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalPairing.kt	UTF-8
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalPairing.kt	approved
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalPairing.kt	code
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalPairing.kt	deviceToken
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalPairing.kt	expiresIn
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalPairing.kt	http://
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalPairing.kt	https://
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalPairing.kt	https://$withoutManifest
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalPairing.kt	label
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalPairing.kt	manifestUrl
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalPairing.kt	pairUrl
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalPairing.kt	pollSecret
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalPairing.kt	status
 1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalStore.kt	portal_hash_map_json
 1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalStore.kt	portal_source_map_json
 1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalSync.kt	Empty response
@@ -226,6 +250,62 @@
 1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalSync.kt	Import failed for private portal item id=${item.id}: ${err.message}
 1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalSync.kt	No portal URL configured
 1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalSync.kt	Removed $deleted playlist(s) deleted on private portal
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalUi.kt	\0
+4	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalUi.kt	/api/manifest
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalUi.kt	Error
+1	app/src/main/java/tv/own/owntv/features/search/ArabicDpadKeyboard.kt	\0
+1	app/src/main/java/tv/own/owntv/features/search/ArabicDpadKeyboard.kt	$value
+1	app/src/main/java/tv/own/owntv/features/search/ArabicDpadKeyboard.kt	0
+1	app/src/main/java/tv/own/owntv/features/search/ArabicDpadKeyboard.kt	1
+1	app/src/main/java/tv/own/owntv/features/search/ArabicDpadKeyboard.kt	2
+1	app/src/main/java/tv/own/owntv/features/search/ArabicDpadKeyboard.kt	3
+1	app/src/main/java/tv/own/owntv/features/search/ArabicDpadKeyboard.kt	4
+1	app/src/main/java/tv/own/owntv/features/search/ArabicDpadKeyboard.kt	5
+1	app/src/main/java/tv/own/owntv/features/search/ArabicDpadKeyboard.kt	6
+1	app/src/main/java/tv/own/owntv/features/search/ArabicDpadKeyboard.kt	7
+1	app/src/main/java/tv/own/owntv/features/search/ArabicDpadKeyboard.kt	8
+1	app/src/main/java/tv/own/owntv/features/search/ArabicDpadKeyboard.kt	9
+1	app/src/main/java/tv/own/owntv/features/search/ArabicDpadKeyboard.kt	ء
+1	app/src/main/java/tv/own/owntv/features/search/ArabicDpadKeyboard.kt	آ
+1	app/src/main/java/tv/own/owntv/features/search/ArabicDpadKeyboard.kt	أ
+1	app/src/main/java/tv/own/owntv/features/search/ArabicDpadKeyboard.kt	ؤ
+1	app/src/main/java/tv/own/owntv/features/search/ArabicDpadKeyboard.kt	إ
+1	app/src/main/java/tv/own/owntv/features/search/ArabicDpadKeyboard.kt	ئ
+1	app/src/main/java/tv/own/owntv/features/search/ArabicDpadKeyboard.kt	ا
+1	app/src/main/java/tv/own/owntv/features/search/ArabicDpadKeyboard.kt	ب
+1	app/src/main/java/tv/own/owntv/features/search/ArabicDpadKeyboard.kt	ة
+1	app/src/main/java/tv/own/owntv/features/search/ArabicDpadKeyboard.kt	ت
+1	app/src/main/java/tv/own/owntv/features/search/ArabicDpadKeyboard.kt	ث
+1	app/src/main/java/tv/own/owntv/features/search/ArabicDpadKeyboard.kt	ج
+1	app/src/main/java/tv/own/owntv/features/search/ArabicDpadKeyboard.kt	ح
+1	app/src/main/java/tv/own/owntv/features/search/ArabicDpadKeyboard.kt	خ
+1	app/src/main/java/tv/own/owntv/features/search/ArabicDpadKeyboard.kt	د
+1	app/src/main/java/tv/own/owntv/features/search/ArabicDpadKeyboard.kt	ذ
+1	app/src/main/java/tv/own/owntv/features/search/ArabicDpadKeyboard.kt	ر
+1	app/src/main/java/tv/own/owntv/features/search/ArabicDpadKeyboard.kt	ز
+1	app/src/main/java/tv/own/owntv/features/search/ArabicDpadKeyboard.kt	س
+1	app/src/main/java/tv/own/owntv/features/search/ArabicDpadKeyboard.kt	ش
+1	app/src/main/java/tv/own/owntv/features/search/ArabicDpadKeyboard.kt	ص
+1	app/src/main/java/tv/own/owntv/features/search/ArabicDpadKeyboard.kt	ض
+1	app/src/main/java/tv/own/owntv/features/search/ArabicDpadKeyboard.kt	ط
+1	app/src/main/java/tv/own/owntv/features/search/ArabicDpadKeyboard.kt	ظ
+1	app/src/main/java/tv/own/owntv/features/search/ArabicDpadKeyboard.kt	ع
+1	app/src/main/java/tv/own/owntv/features/search/ArabicDpadKeyboard.kt	غ
+1	app/src/main/java/tv/own/owntv/features/search/ArabicDpadKeyboard.kt	ف
+1	app/src/main/java/tv/own/owntv/features/search/ArabicDpadKeyboard.kt	ق
+1	app/src/main/java/tv/own/owntv/features/search/ArabicDpadKeyboard.kt	ك
+1	app/src/main/java/tv/own/owntv/features/search/ArabicDpadKeyboard.kt	ل
+1	app/src/main/java/tv/own/owntv/features/search/ArabicDpadKeyboard.kt	لا
+1	app/src/main/java/tv/own/owntv/features/search/ArabicDpadKeyboard.kt	م
+1	app/src/main/java/tv/own/owntv/features/search/ArabicDpadKeyboard.kt	ن
+1	app/src/main/java/tv/own/owntv/features/search/ArabicDpadKeyboard.kt	ه
+1	app/src/main/java/tv/own/owntv/features/search/ArabicDpadKeyboard.kt	و
+1	app/src/main/java/tv/own/owntv/features/search/ArabicDpadKeyboard.kt	ى
+1	app/src/main/java/tv/own/owntv/features/search/ArabicDpadKeyboard.kt	ي
+1	app/src/main/java/tv/own/owntv/features/search/ArabicDpadKeyboard.kt	⌫
+3	app/src/main/java/tv/own/owntv/features/search/ArabicSearchNormalizer.kt	\0
+1	app/src/main/java/tv/own/owntv/features/search/ArabicSearchNormalizer.kt	[\\u0640\\u064B-\\u065F\\u0670]
+1	app/src/main/java/tv/own/owntv/features/search/ArabicSearchNormalizer.kt	\\s+
 1	app/src/main/java/tv/own/owntv/features/series/SeriesViewModel.kt	×${g.playlistCount}
 8	app/src/main/java/tv/own/owntv/features/settings/DnsSettingsScreen.kt	\0
 1	app/src/main/java/tv/own/owntv/features/settings/DnsSettingsScreen.kt	${cfg.host}$p
@@ -245,6 +325,34 @@
 1	app/src/main/java/tv/own/owntv/features/settings/VideoPlayerSettingsScreen.kt	#FFEB3B
 2	app/src/main/java/tv/own/owntv/features/settings/VideoPlayerSettingsScreen.kt	#FFFFFF
 1	app/src/main/java/tv/own/owntv/features/shell/components/MediaDetailsScreen.kt	\0
+1	app/src/main/java/tv/own/owntv/player/PlaybackErrorClassifier.kt	404
+1	app/src/main/java/tv/own/owntv/player/PlaybackErrorClassifier.kt	access denied
+1	app/src/main/java/tv/own/owntv/player/PlaybackErrorClassifier.kt	account busy
+1	app/src/main/java/tv/own/owntv/player/PlaybackErrorClassifier.kt	already active
+1	app/src/main/java/tv/own/owntv/player/PlaybackErrorClassifier.kt	authorization failed
+1	app/src/main/java/tv/own/owntv/player/PlaybackErrorClassifier.kt	channel offline
+1	app/src/main/java/tv/own/owntv/player/PlaybackErrorClassifier.kt	connection limit
+1	app/src/main/java/tv/own/owntv/player/PlaybackErrorClassifier.kt	decoder
+1	app/src/main/java/tv/own/owntv/player/PlaybackErrorClassifier.kt	dns
+1	app/src/main/java/tv/own/owntv/player/PlaybackErrorClassifier.kt	eof
+1	app/src/main/java/tv/own/owntv/player/PlaybackErrorClassifier.kt	forbidden
+1	app/src/main/java/tv/own/owntv/player/PlaybackErrorClassifier.kt	format_exceeds
+1	app/src/main/java/tv/own/owntv/player/PlaybackErrorClassifier.kt	invalid token
+1	app/src/main/java/tv/own/owntv/player/PlaybackErrorClassifier.kt	max_connections
+1	app/src/main/java/tv/own/owntv/player/PlaybackErrorClassifier.kt	mediacodec
+1	app/src/main/java/tv/own/owntv/player/PlaybackErrorClassifier.kt	network
+1	app/src/main/java/tv/own/owntv/player/PlaybackErrorClassifier.kt	no suitable decoder
+1	app/src/main/java/tv/own/owntv/player/PlaybackErrorClassifier.kt	not found
+1	app/src/main/java/tv/own/owntv/player/PlaybackErrorClassifier.kt	reset
+1	app/src/main/java/tv/own/owntv/player/PlaybackErrorClassifier.kt	socket
+1	app/src/main/java/tv/own/owntv/player/PlaybackErrorClassifier.kt	stream unavailable
+1	app/src/main/java/tv/own/owntv/player/PlaybackErrorClassifier.kt	timed out
+1	app/src/main/java/tv/own/owntv/player/PlaybackErrorClassifier.kt	timeout
+1	app/src/main/java/tv/own/owntv/player/PlaybackErrorClassifier.kt	too many
+1	app/src/main/java/tv/own/owntv/player/PlaybackErrorClassifier.kt	unauthorized
+1	app/src/main/java/tv/own/owntv/player/PlaybackErrorClassifier.kt	unknownhost
+1	app/src/main/java/tv/own/owntv/player/PlaybackErrorClassifier.kt	unreachable
+1	app/src/main/java/tv/own/owntv/player/PlaybackErrorClassifier.kt	unsupported codec
 1	app/src/main/java/tv/own/owntv/player/PlayerHud.kt	+${mins}:00 ⏩
 1	app/src/main/java/tv/own/owntv/player/PlayerHud.kt	⏪ -${mins}:00
 1	app/src/main/java/tv/own/owntv/ui/components/ColorPicker.kt	#%06X

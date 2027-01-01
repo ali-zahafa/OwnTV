@@ -1,34 +1,22 @@
-# OwnTV Private Playlist Hub
+# Ali TV Private Playlist Hub
 
-صفحة ويب خاصة بك (مجانية على Cloudflare Workers + KV) لإضافة قوائمك من المتصفح في أي وقت **بدون** فتح التطبيق أو مسح QR Code:
+بوابة ويب خاصة على **Cloudflare Workers + KV** لإدارة قوائم IPTV الخاصة بك (Xtream، رابط M3U، ملف M3U مرفوع، وStalker Portal) مع مزامنة ثنائية مع تطبيق **Ali TV**.
 
-- **Xtream Codes**
-- **M3U URL**
-- **رفع ملف M3U / M3U8** (يُخزّن بشكل خاص ويُخدّم عبر رابط HTTPS محمي بالـ Token)
-- **Stalker Portal**
+## الأمان (بدون توكن داخل الـ APK العام)
+- **لا يتم حقن أي رابط أو توكن بوابة داخل إصدارات APK العامة** (`BuildConfig.PRIVATE_PORTAL_URL = ""` و`PRIVATE_PORTAL_TOKEN = ""`).
+- يتم ربط التلفزيون عبر **Reverse QR Pairing**: يعرض التطبيق كود QR + كود 6 أحرف، تمسحه من جوالك وأنت مسجّل الدخول بالبصمة/Passkey أو كلمة المرور، فيحصل التلفزيون على **مفتاح جهاز منفصل للقراءة فقط (`dev_*`)** قابل للإلغاء فوراً من زر **«📱 الأجهزة»** في البوابة.
+- كلمة مرور الإدارة `PORTAL_PASSWORD` لا تُضمّن داخل التطبيق ولا داخل روابط ملفات `m3u_file` (تُستخدم مفاتيح `m3f_*` أو `dev_*` فقط).
 
-## خطوات النشر (مرة واحدة فقط)
-
-1. ثبّت Wrangler وسجّل الدخول إلى Cloudflare:
-   ```bash
-   npx wrangler login
-   ```
-2. أنشئ KV Namespace وضع الـ `id` الناتج داخل `wrangler.toml`:
-   ```bash
-   npx wrangler kv namespace create PORTAL_KV
-   ```
-3. حدّد كلمة المرور / الـ Token السري وارفع الصفحة:
+## الإعداد لأول مرة
+1. أنشئ KV Namespace باسم `PORTAL_KV` واربطه في Worker باسم `PORTAL_KV`.
+2. أضف كلمة المرور كسر:
    ```bash
    npx wrangler secret put PORTAL_PASSWORD
-   npx wrangler deploy
    ```
+3. انشر `worker.js` عبر `deploy-private-portal.yml` أو `npx wrangler deploy`.
 
-## الربط مع تطبيق OwnTV (مرة واحدة فقط)
-
-1. افتح التطبيق → **Settings › App › Private playlist hub (صفحتي الخاصة للقوائم)**.
-2. أدخل رابط الـ Manifest:
-   `https://<your-worker>.workers.dev/api/manifest`
-3. أدخل نفس قيمة `PORTAL_PASSWORD` في خانة **Access token**.
-4. اضغط **Sync now** أو اترك **Auto-sync on startup** مفعّلاً.
-
-بعد كده، أي قائمة تضيفها من صفحتك الخاصة على الموبايل أو الكمبيوتر هتنزل تلقائياً في التطبيق عند فتحه (وكلها بتمر تلقائياً على فلتر المحتوى للكبار لو مفعّله!).
+## الربط مع تطبيق Ali TV (مرة واحدة لكل تلفزيون)
+1. افتح التطبيق ← **الإعدادات ← صفحتي الخاصة للقوائم**.
+2. أدخل رابط البوابة (مثال: `https://your-portal.workers.dev`).
+3. اضغط **ربط عبر QR**، امسح الكود بكاميرا الجوال، واضغط **ربط التلفزيون الآن**.
+4. سيسحب التلفزيون مفتاح الجهاز الخاص به ويبدأ المزامنة تلقائياً!

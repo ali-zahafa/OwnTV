@@ -1,12 +1,19 @@
-name: Build Private APK
+name: Build Ali TV APK
 
 on:
   push:
     branches: [ feat/adult-filter-private-portal ]
     paths-ignore:
       - '.github/workflows/deploy-private-portal.yml'
+      - '.github/workflows/upstream-sync.yml'
       - 'tools/private-portal/README.md'
+      - 'tools/private-portal/worker.js'
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: 'Publish signed per-ABI APKs and SHA256SUMS to GitHub Releases'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -15,7 +22,7 @@ jobs:
   build-apk:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout OwnTV fork
+      - name: Checkout Ali TV fork
         uses: actions/checkout@v4
         with:
           path: OwnTV
@@ -24,7 +31,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: ali-zahafa/OwnTV_Core
-          ref: 4d774e5f0ba5dd82a702d4e6bf72c05c0173e21d
+          ref: f487bbe398b40d8e8ffcf4249acdaf99f541a490
           path: OwnTV_Core
 
       - name: Set up JDK 21
@@ -50,68 +57,98 @@ jobs:
             echo "SIGN_MODE=custom" >> "$GITHUB_ENV"
             echo "Using repository release keystore."
           else
-            # Generate a self-signed keystore so the R8-shrunk release APK installs directly on Android TV.
-            # For seamless in-place upgrades across future builds, add KEYSTORE_BASE64 / KEYSTORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD secrets.
             keytool -genkeypair -v \
               -keystore "$RUNNER_TEMP/temp-release.jks" \
               -storetype PKCS12 \
-              -alias owntvprivate \
+              -alias alitv \
               -keyalg RSA -keysize 2048 -validity 10000 \
-              -storepass owntvprivate123 \
-              -keypass owntvprivate123 \
-              -dname "CN=OwnTV Private,O=OwnTV,C=US"
+              -storepass alitvtemp123 \
+              -keypass alitvtemp123 \
+              -dname "CN=Ali TV,O=Ali TV,C=US"
             echo "KEYSTORE_FILE=$RUNNER_TEMP/temp-release.jks" >> "$GITHUB_ENV"
-            echo "KEYSTORE_PASSWORD=owntvprivate123" >> "$GITHUB_ENV"
-            echo "KEY_ALIAS=owntvprivate" >> "$GITHUB_ENV"
-            echo "KEY_PASSWORD=owntvprivate123" >> "$GITHUB_ENV"
+            echo "KEYSTORE_PASSWORD=alitvtemp123" >> "$GITHUB_ENV"
+            echo "KEY_ALIAS=alitv" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=alitvtemp123" >> "$GITHUB_ENV"
             echo "SIGN_MODE=temporary" >> "$GITHUB_ENV"
             echo "No keystore secrets configured — signed with a temporary self-signed key."
           fi
 
-      - name: Run adult filter & feature unit tests
+      - name: Run unit tests (Core + App)
         working-directory: OwnTV
         run: |
           chmod +x ./gradlew
-          ./gradlew -Powntv.corePath=../OwnTV_Core :app:testStandardDebugUnitTest --tests "tv.own.owntv.features.adultfilter.*" --tests "tv.own.owntv.features.privateportal.*" --tests "tv.own.owntv.features.merged.*" --tests "tv.own.owntv.features.externalplayer.*" --tests "tv.own.owntv.features.home.TrendingRefresherTest" --no-daemon
+          ./gradlew -Powntv.corePath=../OwnTV_Core :app:testStandardDebugUnitTest \
+            --tests "tv.own.owntv.features.adultfilter.*" \
+            --tests "tv.own.owntv.features.privateportal.*" \
+            --tests "tv.own.owntv.features.merged.*" \
+            --tests "tv.own.owntv.features.externalplayer.*" \
+            --tests "tv.own.owntv.features.home.TrendingRefresherTest" \
+            --tests "tv.own.owntv.features.search.*" \
+            --tests "tv.own.owntv.player.*" \
+            --no-daemon
 
       - name: Compute release version
         run: |
-          VERSION_NAME="5.2.${GITHUB_RUN_NUMBER}"
+          VERSION_NAME="5.3.${GITHUB_RUN_NUMBER}"
           VERSION_CODE=$((100000 + GITHUB_RUN_NUMBER))
           RELEASE_TAG="v${VERSION_NAME}"
           echo "VERSION_NAME=${VERSION_NAME}" >> "$GITHUB_ENV"
           echo "VERSION_CODE=${VERSION_CODE}" >> "$GITHUB_ENV"
           echo "RELEASE_TAG=${RELEASE_TAG}" >> "$GITHUB_ENV"
-          echo "Prepared version ${VERSION_NAME} (versionCode=${VERSION_CODE}, tag=${RELEASE_TAG})"
+          echo "Prepared Ali TV ${VERSION_NAME} (versionCode=${VERSION_CODE}, tag=${RELEASE_TAG})"
 
-      - name: Build ARM Release APK (R8 shrunk, arm64-v8a + armeabi-v7a)
+      - name: Build per-ABI Release APKs (zero baked portal secrets)
         working-directory: OwnTV
         env:
           VERSION_NAME: ${{ env.VERSION_NAME }}
           VERSION_CODE: ${{ env.VERSION_CODE }}
-          PRIVATE_PORTAL_URL: ${{ secrets.PRIVATE_PORTAL_URL }}
-          PRIVATE_PORTAL_TOKEN: ${{ secrets.PRIVATE_PORTAL_TOKEN }}
+          ALLOW_PRIVATE_PORTAL_BAKE: 'false'
         run: |
           chmod +x ./gradlew
           test -s "$KEYSTORE_FILE"
-          ./gradlew -Powntv.corePath=../OwnTV_Core :app:assembleStandardRelease --no-daemon --no-configuration-cache --stacktrace
+          ./gradlew -Powntv.corePath=../OwnTV_Core -PabiSplit=true :app:assembleStandardRelease --no-daemon --no-configuration-cache --stacktrace
 
-      - name: Copy APK & measure size
+      - name: Verify no portal URL or token leaked into BuildConfig
+        run: |
+          BC="OwnTV/app/build/generated/source/buildConfig/standard/release/tv/own/owntv/BuildConfig.java"
+          test -f "$BC"
+          if ! grep -q 'PRIVATE_PORTAL_URL = ""' "$BC"; then
+            echo "SECURITY FAIL: PRIVATE_PORTAL_URL is non-empty in public BuildConfig!" >&2
+            exit 1
+          fi
+          if ! grep -q 'PRIVATE_PORTAL_TOKEN = ""' "$BC"; then
+            echo "SECURITY FAIL: PRIVATE_PORTAL_TOKEN is non-empty in public BuildConfig!" >&2
+            exit 1
+          fi
+          echo "SECURITY OK: BuildConfig contains no private portal URL or token."
+
+      - name: Collect per-ABI APKs & generate SHA256SUMS
         run: |
           mkdir -p dist
-          cp OwnTV/app/build/outputs/apk/standard/release/*.apk dist/OwnTV-Private-Filter-arm-release.apk
-          SIZE=$(du -h dist/OwnTV-Private-Filter-arm-release.apk | awk '{print $1}')
-          echo "APK_SIZE=$SIZE" >> "$GITHUB_ENV"
-          echo "Built Release APK size: $SIZE"
+          ls -la OwnTV/app/build/outputs/apk/standard/release/
+          ARM64=$(ls OwnTV/app/build/outputs/apk/standard/release/*arm64-v8a*.apk | head -n 1)
+          ARM32=$(ls OwnTV/app/build/outputs/apk/standard/release/*armeabi-v7a*.apk | head -n 1)
+          cp "$ARM64" dist/AliTV-arm64-v8a-release.apk
+          cp "$ARM32" dist/AliTV-armeabi-v7a-release.apk
+          (cd dist && sha256sum AliTV-arm64-v8a-release.apk AliTV-armeabi-v7a-release.apk > SHA256SUMS)
+          cat dist/SHA256SUMS
+          SIZE64=$(du -h dist/AliTV-arm64-v8a-release.apk | awk '{print $1}')
+          SIZE32=$(du -h dist/AliTV-armeabi-v7a-release.apk | awk '{print $1}')
+          echo "SIZE64=$SIZE64" >> "$GITHUB_ENV"
+          echo "SIZE32=$SIZE32" >> "$GITHUB_ENV"
 
-      - name: Upload APK Artifact
+      - name: Upload Ali TV APK Artifacts & SHA256SUMS
         uses: actions/upload-artifact@v4
         with:
-          name: OwnTV-Private-Filter-arm-release
-          path: dist/OwnTV-Private-Filter-arm-release.apk
+          name: AliTV-release-apks
+          path: |
+            dist/AliTV-arm64-v8a-release.apk
+            dist/AliTV-armeabi-v7a-release.apk
+            dist/SHA256SUMS
           retention-days: 90
 
-      - name: Publish GitHub Release
+      - name: Publish GitHub Release (manual opt-in only)
+        if: github.event_name == 'workflow_dispatch' && inputs.publish_release == true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -119,29 +156,26 @@ jobs:
           if [ "$SIGN_MODE" = "custom" ]; then
             SIGN_NOTE="Signed with your repository release keystore."
           else
-            SIGN_NOTE="Signed with a temporary self-signed key (installable directly; add KEYSTORE_BASE64 / KEYSTORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD secrets for in-place upgrades across future builds)."
+            SIGN_NOTE="Signed with a temporary self-signed key."
           fi
           cat <<EOF > "$RUNNER_TEMP/release-notes.md"
-          R8-shrunk ARM Release APK (arm64-v8a + armeabi-v7a, minSdk 26, version: ${VERSION_NAME}, size: ${APK_SIZE}) built from feat/adult-filter-private-portal.
+          Ali TV ${VERSION_NAME} — Per-ABI R8-shrunk Android TV Release APKs (minSdk 26) + SHA256SUMS.
+
+          - \`AliTV-arm64-v8a-release.apk\` (${SIZE64}) — modern Android TV / Fire TV / Shield TV 64-bit
+          - \`AliTV-armeabi-v7a-release.apk\` (${SIZE32}) — older 32-bit Android TV devices
+          - \`SHA256SUMS\` — verified automatically by the in-app updater before install
+
+          Security: **zero portal URL or token baked into BuildConfig.** Pair your TV securely via QR code in Settings → Private Playlist Hub.
 
           ${SIGN_NOTE}
-
-          Includes:
-          - In-app auto-updater pointed to ali-zahafa/OwnTV (/releases/latest) with numeric versioning
-          - Global Adult Content Filter ON by default across all profiles & playlists (optional 6-digit PIN lock)
-          - Persisted provider isAdult flag (Xtream, M3U, Stalker — Room v60)
-          - Whole-word & anchored multilingual/Arabic matcher + exact allowlist + comma-separated blocked names
-          - Enforced across Live, VOD, Series, Search, Favorites, Recent, Home/Watch Next, EPG, Multiview, Sports, Downloads, Deep links & Playback
-          - One-shot purge of pre-existing adult rows on first run + hidden counter in Settings + per-playlist cache
-          - 3-second OK/Enter long-press side menu shortcut (Live channels / Movies / Series, RTL-aware, Back stack)
-          - Private Playlist Hub (Xtream, M3U URL, uploaded M3U file, Stalker) with two-way profile sync
-          - External player progress/history sync & auto-next episode
-          - Daily Now Trending auto-refresh & manual refresh
           EOF
           sed -i 's/^          //' "$RUNNER_TEMP/release-notes.md"
-          gh release create "$TAG" dist/OwnTV-Private-Filter-arm-release.apk \
+          gh release create "$TAG" \
+            dist/AliTV-arm64-v8a-release.apk \
+            dist/AliTV-armeabi-v7a-release.apk \
+            dist/SHA256SUMS \
             --repo "${{ github.repository }}" \
             --target "${{ github.sha }}" \
             --latest \
-            --title "OwnTV Private v${VERSION_NAME} (${APK_SIZE})" \
+            --title "Ali TV v${VERSION_NAME} (arm64: ${SIZE64}, arm32: ${SIZE32})" \
             --notes-file "$RUNNER_TEMP/release-notes.md"

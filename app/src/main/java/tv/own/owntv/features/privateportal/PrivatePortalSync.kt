@@ -61,6 +61,8 @@ class PrivatePortalSync(
     private val _result = MutableStateFlow<PrivatePortalSyncResult>(PrivatePortalSyncResult.Idle)
     val result: StateFlow<PrivatePortalSyncResult> = _result.asStateFlow()
 
+    @Volatile private var autoSyncStarted = false
+
     fun syncIfAutoEnabled() {
         ensureProfileObserver()
         appScope.launch {
@@ -70,9 +72,32 @@ class PrivatePortalSync(
         }
     }
 
+    fun syncIfAutoEnabledOnce() {
+        if (autoSyncStarted) return
+        autoSyncStarted = true
+        syncIfAutoEnabled()
+    }
+
     fun syncAsync() {
         ensureProfileObserver()
         appScope.launch { syncNow() }
+    }
+
+    suspend fun startPairing(portalBaseUrl: String): PortalPairSession =
+        PrivatePortalPairing.startSession(okHttpClient, portalBaseUrl)
+
+    suspend fun pollPairingUntilApproved(
+        portalBaseUrl: String,
+        session: PortalPairSession,
+        onResult: (PortalPairResult) -> Unit,
+    ) {
+        PrivatePortalPairing.pollUntilApproved(okHttpClient, portalBaseUrl, session) { res ->
+            if (res is PortalPairResult.Approved) {
+                store.saveConfig(res.manifestUrl, res.deviceToken, autoSync = true)
+                syncAsync()
+            }
+            onResult(res)
+        }
     }
 
     private fun ensureProfileObserver() {

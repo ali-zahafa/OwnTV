@@ -21,6 +21,7 @@ import org.koin.android.ext.koin.androidLogger
 import org.koin.core.context.GlobalContext
 import org.koin.core.context.startKoin
 import org.koin.core.logger.Level
+import tv.own.owntv.core.goback.StartGuard
 import tv.own.owntv.core.util.Perf
 import tv.own.owntv.core.di.coreModule
 import tv.own.owntv.core.di.databaseModule
@@ -32,9 +33,6 @@ import tv.own.owntv.ui.theme.subtitleFontResource
 class OwnTVApp : Application(), SingletonImageLoader.Factory, androidx.work.Configuration.Provider {
 
     companion object {
-        /** Upper bound for the image disk cache — the value it was once fixed at. */
-        private const val MAX_IMAGE_CACHE_BYTES = 250L * 1024 * 1024
-
         /** Lower bound: below this the cache thrashes and stops saving any downloads. */
         private const val MIN_IMAGE_CACHE_BYTES = 32L * 1024 * 1024
 
@@ -64,6 +62,7 @@ class OwnTVApp : Application(), SingletonImageLoader.Factory, androidx.work.Conf
      * every Locale.getDefault() reader still depend on it.
      */
     override fun attachBaseContext(base: Context) {
+        tv.own.owntv.core.goback.GoBack.beforeStart(base)
         val tag = tv.own.owntv.core.i18n.LocaleStore.from(base).readBlocking()
         tv.own.owntv.core.i18n.AppLocale.applyGlobally(tag)
         super.attachBaseContext(tv.own.owntv.core.i18n.AppLocale.wrap(base, tag))
@@ -120,6 +119,10 @@ class OwnTVApp : Application(), SingletonImageLoader.Factory, androidx.work.Conf
         // user can export from Settings, instead of being lost with the process.
         tv.own.owntv.core.util.CrashRecorder.diagnostics = { tv.own.owntv.player.LiveDiagnosticsLog.snapshot() }
         tv.own.owntv.core.util.CrashRecorder.install(this)
+        if (StartGuard.isRescueProcess(this)) return
+        if (StartGuard.begin(this)) return
+        // Fixed for this process before any player exists: the setting applies only after a restart.
+        tv.own.owntv.core.player.FfmpegAudioSetting.load(this)
         // Core learns a panel's session limit while syncing; the engine is what acts on it. Registered
         // before Koin so the very first source flow already reaches the player (see LiveSessionLimit).
         tv.own.owntv.core.player.LiveSessionLimit.report = tv.own.owntv.player.LiveStreamQuirks::rememberSessionLimit
@@ -210,7 +213,7 @@ class OwnTVApp : Application(), SingletonImageLoader.Factory, androidx.work.Conf
             .diskCache {
                 coil3.disk.DiskCache.Builder()
                     .directory(cacheDir.resolve("image_cache").toOkioPath())
-                    .maxSizeBytes(imageDiskCacheBytes())
+                    .maxSizeBytes(imageDiskCacheBytes(lowRam))
                     .build()
             }
             // Opaque poster art doesn't need an alpha channel; RGB_565 halves bitmap memory
@@ -222,15 +225,12 @@ class OwnTVApp : Application(), SingletonImageLoader.Factory, androidx.work.Conf
 
     /**
      * Size the poster/logo disk cache against the storage the box actually has: 5% of free
-     * space, capped at the previous fixed 250 MB and floored at 32 MB (below that the cache stops
-     * being worth having). A 220k-item catalog *will* reach whatever cap it is given, so on a nearly
-     * full 8 GB box the fixed number was competing with downloads and app updates for the last
-     * gigabyte. One `statfs` call at Application construction, never re-evaluated at runtime — the
-     * launch path stays free of directory walks.
+     * space, capped at 48 MB on low-RAM sticks or 64 MB otherwise (down from 250 MB), floored at 32 MB.
      */
-    private fun imageDiskCacheBytes(): Long {
+    private fun imageDiskCacheBytes(lowRam: Boolean): Long {
+        val cap = tv.own.owntv.ui.theme.LowRamDetector.recommendedImageCacheMb(lowRam) * 1024L * 1024L
         val free = runCatching { cacheDir.usableSpace }.getOrDefault(0L).coerceAtLeast(0L)
-        return minOf(MAX_IMAGE_CACHE_BYTES, (free * 0.05).toLong()).coerceAtLeast(MIN_IMAGE_CACHE_BYTES)
+        return minOf(cap, (free * 0.05).toLong()).coerceAtLeast(MIN_IMAGE_CACHE_BYTES)
     }
 
     /**

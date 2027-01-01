@@ -1,25 +1,38 @@
 package tv.own.owntv.features.privateportal
 
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.em
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Text
+import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
 import tv.own.owntv.R
 import tv.own.owntv.features.settings.StageFieldRow
@@ -94,16 +107,53 @@ internal fun PrivatePortalDialogHost(
     if (!uiState.open) return
     val st by store.state.collectAsStateWithLifecycle()
     val syncResult by sync.result.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+
     var urlDraft by remember(st.manifestUrl) { mutableStateOf(st.manifestUrl) }
     var tokenDraft by remember(st.accessToken) { mutableStateOf(st.accessToken) }
     var autoSync by remember(st.autoSync) { mutableStateOf(st.autoSync) }
     var notice by remember { mutableStateOf<String?>(null) }
 
+    var pairSession by remember { mutableStateOf<PortalPairSession?>(null) }
+    var pairBusy by remember { mutableStateOf(false) }
+    var pairStatus by remember { mutableStateOf<String?>(null) }
+
     val noUrlMsg = stringResource(R.string.private_portal_status_no_url)
     val badUrlMsg = stringResource(R.string.private_portal_status_invalid_url)
     val resetMsg = stringResource(R.string.private_portal_status_reset)
+    val pairStartingMsg = stringResource(R.string.private_portal_pair_starting)
+    val pairWaitingMsg = stringResource(R.string.private_portal_pair_waiting)
+    val pairApprovedMsg = stringResource(R.string.private_portal_pair_approved)
+    val pairExpiredMsg = stringResource(R.string.private_portal_pair_expired)
 
-    val statusText = notice ?: when (val r = syncResult) {
+    LaunchedEffect(pairSession) {
+        val active = pairSession ?: return@LaunchedEffect
+        pairStatus = pairWaitingMsg
+        sync.pollPairingUntilApproved(urlDraft, active) { res ->
+            when (res) {
+                is PortalPairResult.Approved -> {
+                    urlDraft = res.manifestUrl
+                    tokenDraft = res.deviceToken
+                    pairSession = null
+                    pairStatus = null
+                    notice = pairApprovedMsg
+                }
+                PortalPairResult.Expired -> {
+                    pairSession = null
+                    pairStatus = null
+                    notice = pairExpiredMsg
+                }
+                is PortalPairResult.Error -> {
+                    pairSession = null
+                    pairStatus = null
+                    notice = res.message
+                }
+                PortalPairResult.Pending -> Unit
+            }
+        }
+    }
+
+    val statusText = pairStatus ?: notice ?: when (val r = syncResult) {
         PrivatePortalSyncResult.Idle -> when {
             st.lastStatus.startsWith("ok:") -> {
                 val parts = st.lastStatus.split(":")
@@ -121,19 +171,50 @@ internal fun PrivatePortalDialogHost(
         is PrivatePortalSyncResult.Error -> stringResource(R.string.private_portal_status_error, r.message)
     }
 
-    val close = { uiState.open = false }
+    val close = {
+        pairSession = null
+        uiState.open = false
+    }
 
     StagePopup(
         onDismiss = close,
         title = stringResource(R.string.private_portal_title),
         body = stringResource(R.string.private_portal_dialog_body),
-        width = 900.mpx,
+        width = 920.mpx,
         buttons = {
             StageButton(
                 stringResource(R.string.common_cancel),
                 onClick = close,
                 height = 56.mpx,
-                textSize = 19,
+                textSize = 18,
+            )
+            StageButton(
+                stringResource(R.string.private_portal_pair_qr),
+                onClick = {
+                    val base = PrivatePortalPairing.deriveBaseUrl(urlDraft)
+                    when {
+                        urlDraft.isBlank() -> notice = noUrlMsg
+                        !PrivatePortalManifestParser.isValidManifestUrl(base) -> notice = badUrlMsg
+                        pairBusy -> Unit
+                        else -> {
+                            pairBusy = true
+                            notice = pairStartingMsg
+                            scope.launch {
+                                runCatching { sync.startPairing(base) }
+                                    .onSuccess {
+                                        notice = null
+                                        pairSession = it
+                                    }
+                                    .onFailure {
+                                        notice = it.message ?: "Error"
+                                    }
+                                pairBusy = false
+                            }
+                        }
+                    }
+                },
+                height = 56.mpx,
+                textSize = 18,
             )
             StageButton(
                 stringResource(R.string.private_portal_save),
@@ -142,35 +223,73 @@ internal fun PrivatePortalDialogHost(
                     if (trimmed.isNotEmpty() && !PrivatePortalManifestParser.isValidManifestUrl(trimmed)) {
                         notice = badUrlMsg
                     } else {
-                        store.saveConfig(trimmed, tokenDraft.trim(), autoSync)
+                        val normalized = if (trimmed.isNotEmpty() && !trimmed.contains("/api/manifest")) {
+                            PrivatePortalPairing.deriveBaseUrl(trimmed) + "/api/manifest"
+                        } else trimmed
+                        store.saveConfig(normalized, tokenDraft.trim(), autoSync)
                         notice = null
                         close()
                     }
                 },
                 height = 56.mpx,
-                textSize = 19,
+                textSize = 18,
             )
             StageButton(
                 stringResource(R.string.private_portal_sync_now),
                 onClick = {
                     val trimmed = urlDraft.trim()
+                    val normalized = if (trimmed.isNotEmpty() && !trimmed.contains("/api/manifest")) {
+                        PrivatePortalPairing.deriveBaseUrl(trimmed) + "/api/manifest"
+                    } else trimmed
                     when {
-                        trimmed.isEmpty() -> notice = noUrlMsg
-                        !PrivatePortalManifestParser.isValidManifestUrl(trimmed) -> notice = badUrlMsg
+                        normalized.isEmpty() -> notice = noUrlMsg
+                        !PrivatePortalManifestParser.isValidManifestUrl(normalized) -> notice = badUrlMsg
                         else -> {
                             notice = null
-                            store.saveConfig(trimmed, tokenDraft.trim(), autoSync)
+                            store.saveConfig(normalized, tokenDraft.trim(), autoSync)
                             sync.syncAsync()
                         }
                     }
                 },
                 height = 56.mpx,
-                textSize = 19,
+                textSize = 18,
                 tinted = true,
             )
         },
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(10.mpx)) {
+            pairSession?.let { active ->
+                val qrBmp = remember(active.pairUrl) { PrivatePortalPairing.renderQrBitmap(active.pairUrl, 360) }
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.mpx),
+                    horizontalArrangement = Arrangement.spacedBy(24.mpx),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    qrBmp?.let { bmp ->
+                        Box(
+                            Modifier.size(176.mpx).clip(RoundedCornerShape(16.mpx)).background(Color.White).padding(10.mpx),
+                        ) {
+                            Image(
+                                bitmap = bmp.asImageBitmap(),
+                                contentDescription = stringResource(R.string.private_portal_pair_qr_desc),
+                                contentScale = ContentScale.Fit,
+                            )
+                        }
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(8.mpx), modifier = Modifier.weight(1f)) {
+                        Text(
+                            active.code.toCharArray().joinToString(" "),
+                            style = stageText(32, 700).copy(letterSpacing = 0.08.em),
+                            color = StageColors.Text,
+                        )
+                        Text(
+                            stringResource(R.string.private_portal_pair_scan_hint),
+                            style = stageText(16, 500),
+                            color = StageColors.Muted,
+                        )
+                    }
+                }
+            }
             StageFieldRow(
                 icon = OwnTVIcon.NETWORK,
                 label = stringResource(R.string.private_portal_url_label),

@@ -29,10 +29,15 @@ plugins {
     alias(libs.plugins.baselineprofile)
 }
 
+// Kotlin 2.5 reports every unused runCatching result; here dropping it is always meant.
+kotlin {
+    compilerOptions { freeCompilerArgs.add("-Xreturn-value-checker=disable") }
+}
+
 android {
     namespace = "tv.own.owntv"
     compileSdk {
-        version = release(37)
+        version = release(37) { minorApiLevel = 1 }
     }
 
     // Signing credentials AND local-only build switches, kept in a standalone properties file OUTSIDE
@@ -47,14 +52,11 @@ android {
         applicationId = "tv.own.owntv"
         minSdk = 26
         targetSdk = 36
-        // CI injects these from the git tag (see .github/workflows/android.yml) so releases never
-        // need a manual edit here. The fallbacks are only used for local/debug builds — pinned HIGH
-        // (99999, mirroring versionName 99.99.99) so a local/debug APK is always "newer" than any
-        // published release and installs straight over it (no INSTALL_FAILED_VERSION_DOWNGRADE).
-        versionCode = (System.getenv("VERSION_CODE") ?: "99999").toInt()
-        // CI injects VERSION_NAME from the git tag for releases. The fallback is only ever used by
-        // LOCAL builds (i.e. debug), so we pin it to 99.99.99 — that way a dev build is always "newer"
-        // than any published release and the in-app updater never offers an "update" while developing.
+        // CI injects both from the git tag (see .github/workflows/android.yml): 5.3.0 is 503000, and the
+        // last digit is for the go-back build of the release before (503005). The fallbacks are only for
+        // local builds and are pinned HIGH, so one installs straight over any published release and the
+        // in-app updater never offers it an update.
+        versionCode = (System.getenv("VERSION_CODE") ?: "9999999").toInt()
         versionName = System.getenv("VERSION_NAME") ?: "99.99.99"
 
         // Opt-in local diagnostic APKs keep the rolling playback trace enabled even when they are
@@ -90,16 +92,21 @@ android {
             ?: ""
         buildConfigField("String", "TMDB_EDGE_KEY", "\"${edgeKey.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
 
-        // Optional pre-baked Private Playlist Hub URL & token injected at CI build time via secrets
-        // so the user never has to type them with the TV remote. Blank on public/fresh builds.
-        val privatePortalUrl = System.getenv("PRIVATE_PORTAL_URL")
-            ?: providers.gradleProperty("owntv.privatePortalUrl").orNull
-            ?: localSigningProps.getProperty("owntv.privatePortalUrl")
-            ?: ""
-        val privatePortalToken = System.getenv("PRIVATE_PORTAL_TOKEN")
-            ?: providers.gradleProperty("owntv.privatePortalToken").orNull
-            ?: localSigningProps.getProperty("owntv.privatePortalToken")
-            ?: ""
+        // Public CI/release APKs must NEVER embed a private portal URL or access token in BuildConfig.
+        // Only an explicit local/unpublished build (ALLOW_PRIVATE_PORTAL_BAKE=true) may supply them.
+        val allowPrivateBake = System.getenv("ALLOW_PRIVATE_PORTAL_BAKE") == "true"
+        val privatePortalUrl = if (allowPrivateBake) {
+            System.getenv("PRIVATE_PORTAL_URL")
+                ?: providers.gradleProperty("owntv.privatePortalUrl").orNull
+                ?: localSigningProps.getProperty("owntv.privatePortalUrl")
+                ?: ""
+        } else ""
+        val privatePortalToken = if (allowPrivateBake) {
+            System.getenv("PRIVATE_PORTAL_TOKEN")
+                ?: providers.gradleProperty("owntv.privatePortalToken").orNull
+                ?: localSigningProps.getProperty("owntv.privatePortalToken")
+                ?: ""
+        } else ""
         buildConfigField("String", "PRIVATE_PORTAL_URL", "\"${privatePortalUrl.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
         buildConfigField("String", "PRIVATE_PORTAL_TOKEN", "\"${privatePortalToken.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
 
@@ -115,15 +122,28 @@ android {
     //
     // Local dev: pick a flavor in Android Studio's "Build Variants" panel before Run (standard for
     // real devices / arm emulators, x86_64 for an x86_64 emulator). `assembleRelease` builds BOTH.
+    val useAbiSplit = providers.gradleProperty("abiSplit").orNull == "true"
     flavorDimensions += "abi"
     productFlavors {
         create("standard") {
             dimension = "abi"
-            ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+            if (!useAbiSplit) {
+                ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+            }
         }
         create("x86_64") {
             dimension = "abi"
             ndk { abiFilters += listOf("x86_64") }
+        }
+    }
+    if (useAbiSplit) {
+        splits {
+            abi {
+                isEnable = true
+                reset()
+                include("arm64-v8a", "armeabi-v7a")
+                isUniversalApk = false
+            }
         }
     }
 
