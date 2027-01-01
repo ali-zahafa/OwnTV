@@ -133,7 +133,9 @@ android {
         }
         create("x86_64") {
             dimension = "abi"
-            ndk { abiFilters += listOf("x86_64") }
+            if (!useAbiSplit) {
+                ndk { abiFilters += listOf("x86_64") }
+            }
         }
     }
     if (useAbiSplit) {
