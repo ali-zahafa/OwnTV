@@ -218,6 +218,53 @@
 1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalConfig.kt	name
 1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalConfig.kt	profiles
 1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalConfig.kt	rev
+8	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalLanServer.kt	\0
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalLanServer.kt	"
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalLanServer.kt	&
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalLanServer.kt	&#39;
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalLanServer.kt	&amp;
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalLanServer.kt	&gt;
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalLanServer.kt	&lt;
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalLanServer.kt	&quot;
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalLanServer.kt	'
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalLanServer.kt	-
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalLanServer.kt	/p/$secret
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalLanServer.kt	127.0.0.1
+2	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalLanServer.kt	200 OK
+2	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalLanServer.kt	400 Bad Request
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalLanServer.kt	404 Not Found
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalLanServer.kt	405 Method Not Allowed
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalLanServer.kt	://
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalLanServer.kt	<
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalLanServer.kt	<!doctype html> <html lang="ar" dir="rtl"> <head> <meta charset="utf-8"/> <meta name="viewport" content="width=device-width,initial-scale=1"/> $metaRefresh <title>Ali TV · تم الإرسال</title> <style> body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:18px; background:#0b0d14;color:#f1f5f9;font-family:system-ui,-apple-system,sans-serif;text-align:center} .card{width:100%;max-width:420px;background:rgba(22,25,35,.92);border:1px solid rgba(34,197,94,.3); border-radius:20px;padding:28px} h1{margin:0 0 8px;color:#86efac} p{color:#cbd5e1;line-height:1.6} .btn{display:inline-block;margin-top:16px;padding:13px 20px;border-radius:12px; background:#4f8cff;color:#fff;text-decoration:none;font-weight:700} </style> </head> <body> <div class="card"> <h1>✓ تم الإرسال</h1> <p>${escapeHtml(msg)}</p> $btn </div> </body> </html>
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalLanServer.kt	<!doctype html> <html lang="ar" dir="rtl"> <head> <meta charset="utf-8"/> <meta name="viewport" content="width=device-width,initial-scale=1"/> <meta name="theme-color" content="#0b0d14"/> <title>Ali TV · ربط التلفزيون</title> <style> *{box-sizing:border-box} body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:18px; background:radial-gradient(500px 360px at 80% 0%,rgba(79,140,255,.18),transparent 60%),#0b0d14; color:#f1f5f9;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif} .card{width:100%;max-width:440px;background:rgba(22,25,35,.92);border:1px solid rgba(255,255,255,.1); border-radius:20px;padding:24px;box-shadow:0 24px 60px rgba(0,0,0,.5)} h1{margin:0 0 6px;font-size:22px} p{margin:0 0 18px;color:#94a3b8;font-size:14px;line-height:1.6} label{display:block;font-size:13px;color:#cbd5e1;margin:12px 0 6px;font-weight:600} input{width:100%;padding:13px 14px;border-radius:12px;border:1px solid rgba(255,255,255,.12); background:rgba(11,13,20,.8);color:#f8fafc;font-size:15px;outline:none} input:focus{border-color:#4f8cff} button{width:100%;margin-top:18px;padding:14px;border:0;border-radius:12px; background:#4f8cff;color:#fff;font-size:16px;font-weight:700;cursor:pointer} .hint{margin-top:12px;color:#94a3b8;font-size:12px;line-height:1.5} .err{margin:10px 0 0;padding:10px 12px;border-radius:10px;background:rgba(239,68,68,.16);color:#fca5a5;font-size:13px} </style> </head> <body> <div class="card"> <h1>📺 ربط Ali TV</h1> <p>الصق رابط بوابتك الخاصة من جوالك لإرساله فوراً إلى التلفزيون بدون كتابة بالريموت.</p> $errHtml <form method="POST" action="${escapeHtml(submitPath)}"> <label for="url">رابط البوابة (Portal URL)</label> <input id="url" name="url" type="url" dir="ltr" required placeholder="https://your-portal.workers.dev" /> <label for="token">مفتاح الجهاز (اختياري — اتركه فارغاً للربط بالبصمة تلقائياً)</label> <input id="token" name="token" type="password" dir="ltr" placeholder="dev_... (اختياري)" /> <button type="submit">إرسال وربط التلفزيون</button> </form> <div class="hint">عند ترك خانة المفتاح فارغة، ستنتقل تلقائياً لصفحة الموافقة في بوابتك لتفعيل الربط بالبصمة أو كلمة المرور.</div> </div> </body> </html>
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalLanServer.kt	<a class="btn" href="${escapeHtml(redirectUrl)}">المتابعة للموافقة بالبصمة ←</a>
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalLanServer.kt	<div class="err">${escapeHtml(errorMsg)}</div>
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalLanServer.kt	<meta http-equiv="refresh" content="1;url=${escapeHtml(redirectUrl)}"/>
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalLanServer.kt	>
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalLanServer.kt	AliTvPortalLanQr
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalLanServer.kt	Cache-Control: no-store
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalLanServer.kt	Connection: close
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalLanServer.kt	Content-Length:
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalLanServer.kt	Content-Length: ${bytes.size}
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalLanServer.kt	Content-Type: $contentType
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalLanServer.kt	GET
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalLanServer.kt	HTTP/1.1 $status
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalLanServer.kt	Method not allowed
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalLanServer.kt	Not found
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalLanServer.kt	POST
+2	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalLanServer.kt	UTF-8
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalLanServer.kt	http://
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalLanServer.kt	http://$host:${ss.localPort}$submitPath
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalLanServer.kt	https://
+4	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalLanServer.kt	text/html; charset=utf-8
+2	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalLanServer.kt	text/plain; charset=utf-8
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalLanServer.kt	token
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalLanServer.kt	url
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalLanServer.kt	البيانات غير صالحة أو كبيرة جداً.
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalLanServer.kt	تأكد أن الرابط يبدأ بـ https:// أو http://
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalLanServer.kt	تم إرسال البيانات إلى Ali TV بنجاح. ستبدأ المزامنة الآن ويمكنك إغلاق هذه الصفحة.
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalLanServer.kt	وصل الرابط إلى التلفزيون! يتم تحويلك الآن لبوابتك الخاصة للموافقة...
 2	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalPairing.kt	\0
 1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalPairing.kt	$base/api/pair/poll?code=${java.net.URLEncoder.encode(session.code, "UTF-8")}
 1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalPairing.kt	$base/api/pair/start
@@ -251,8 +298,8 @@
 1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalSync.kt	No portal URL configured
 1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalSync.kt	Removed $deleted playlist(s) deleted on private portal
 1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalUi.kt	\0
-4	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalUi.kt	/api/manifest
-1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalUi.kt	Error
+5	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalUi.kt	/api/manifest
+1	app/src/main/java/tv/own/owntv/features/privateportal/PrivatePortalUi.kt	/p/
 1	app/src/main/java/tv/own/owntv/features/search/ArabicDpadKeyboard.kt	\0
 1	app/src/main/java/tv/own/owntv/features/search/ArabicDpadKeyboard.kt	$value
 1	app/src/main/java/tv/own/owntv/features/search/ArabicDpadKeyboard.kt	0

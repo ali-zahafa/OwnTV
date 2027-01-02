@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="private_portal_title">Private playlist hub</string>
-    <string name="private_portal_description">Pair securely via QR code or pull Xtream, M3U URL, M3U file, and Stalker playlists from your private Ali TV Hub.</string>
-    <string name="private_portal_search_keywords">private portal hub sync remote playlist m3u xtream stalker url token qr pair</string>
+    <string name="private_portal_description">Scan a QR code with your phone to link your private Ali TV Hub — no typing with the TV remote.</string>
+    <string name="private_portal_search_keywords">private portal hub sync remote playlist m3u xtream stalker url token qr pair phone</string>
 
-    <string name="private_portal_dialog_body">Enter your portal URL and tap Pair with QR — scan the code with your phone to give this TV its own revocable read-only sync key. No admin password is stored in the APK.</string>
+    <string name="private_portal_dialog_body">Scan the QR code with your phone on the same Wi-Fi to send your portal URL and approve pairing — zero remote typing, zero secrets stored in the APK.</string>
     <string name="private_portal_url_label">Portal URL or manifest URL</string>
     <string name="private_portal_url_placeholder">https://your-portal.workers.dev</string>
     <string name="private_portal_token_label">Device token (auto-filled by QR)</string>
@@ -12,11 +12,13 @@
     <string name="private_portal_auto_sync">Auto-sync after startup</string>
     <string name="private_portal_auto_sync_desc">Check your private page lazily after Ali TV settles so channel startup stays instant.</string>
 
-    <string name="private_portal_pair_qr">Pair with QR</string>
+    <string name="private_portal_pair_qr">Pair from phone (QR)</string>
     <string name="private_portal_pair_scan_hint">Scan with your phone camera and approve in Ali TV Hub</string>
+    <string name="private_portal_lan_qr_hint">1) Scan with your phone (same Wi-Fi)  2) Paste your portal URL  3) Approve on your phone</string>
+    <string name="private_portal_lan_qr_failed">Could not start local QR server — check Wi-Fi connection</string>
     <string name="private_portal_pair_waiting">Waiting for phone approval…</string>
     <string name="private_portal_pair_approved">Paired! Syncing your playlists…</string>
-    <string name="private_portal_pair_expired">Code expired — tap Pair with QR again</string>
+    <string name="private_portal_pair_expired">Code expired — tap Pair from phone (QR) again</string>
     <string name="private_portal_pair_starting">Generating pairing code…</string>
     <string name="private_portal_pair_qr_desc">QR code to pair this TV with your private portal</string>
 
@@ -27,7 +29,7 @@
     <string name="private_portal_status_idle">Not synced yet</string>
     <string name="private_portal_status_ok">Synced — new: %1$d · existing: %2$d</string>
     <string name="private_portal_status_error">Sync failed: %1$s</string>
-    <string name="private_portal_status_no_url">Enter a portal URL first</string>
+    <string name="private_portal_status_no_url">Enter a portal URL first or scan the QR code</string>
     <string name="private_portal_status_invalid_url">URL must start with https:// or http://</string>
     <string name="private_portal_status_reset">Synced history cleared — next sync re-checks all entries</string>
 </resources>

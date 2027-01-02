@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -32,6 +33,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.em
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Text
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
 import tv.own.owntv.R
@@ -114,17 +116,68 @@ internal fun PrivatePortalDialogHost(
     var autoSync by remember(st.autoSync) { mutableStateOf(st.autoSync) }
     var notice by remember { mutableStateOf<String?>(null) }
 
+    // Reverse portal pairing session (after URL is known).
     var pairSession by remember { mutableStateOf<PortalPairSession?>(null) }
     var pairBusy by remember { mutableStateOf(false) }
     var pairStatus by remember { mutableStateOf<String?>(null) }
 
+    // Zero-typing local LAN QR setup server (started automatically when unconfigured or on demand).
+    var showLanQr by remember { mutableStateOf(!st.configured) }
+    var lanServer by remember { mutableStateOf<PrivatePortalLanServer?>(null) }
+
     val noUrlMsg = stringResource(R.string.private_portal_status_no_url)
     val badUrlMsg = stringResource(R.string.private_portal_status_invalid_url)
     val resetMsg = stringResource(R.string.private_portal_status_reset)
+    val lanFailedMsg = stringResource(R.string.private_portal_lan_qr_failed)
     val pairStartingMsg = stringResource(R.string.private_portal_pair_starting)
     val pairWaitingMsg = stringResource(R.string.private_portal_pair_waiting)
     val pairApprovedMsg = stringResource(R.string.private_portal_pair_approved)
     val pairExpiredMsg = stringResource(R.string.private_portal_pair_expired)
+
+    DisposableEffect(showLanQr) {
+        if (!showLanQr) {
+            onDispose { }
+        } else {
+            val server = PrivatePortalLanServer { cfg ->
+                val normalizedManifest = cfg.portalUrl.trimEnd('/') + "/api/manifest"
+                if (cfg.deviceToken.isNotBlank()) {
+                    scope.launch(Dispatchers.Main) {
+                        urlDraft = normalizedManifest
+                        tokenDraft = cfg.deviceToken
+                        showLanQr = false
+                        pairSession = null
+                        notice = pairApprovedMsg
+                    }
+                    store.saveConfig(normalizedManifest, cfg.deviceToken, autoSync = true)
+                    sync.syncAsync()
+                    null
+                } else {
+                    // Start remote pairing automatically and redirect the phone directly to /pair?code=...
+                    val session = runCatching { sync.startPairing(cfg.portalUrl) }.getOrNull()
+                    scope.launch(Dispatchers.Main) {
+                        urlDraft = normalizedManifest
+                        showLanQr = false
+                        if (session != null) {
+                            notice = null
+                            pairSession = session
+                        } else {
+                            notice = pairExpiredMsg
+                        }
+                    }
+                    session?.pairUrl
+                }
+            }
+            if (server.start()) {
+                lanServer = server
+            } else {
+                notice = lanFailedMsg
+            }
+            onDispose {
+                server.close()
+                if (lanServer === server) lanServer = null
+            }
+        }
+    }
 
     LaunchedEffect(pairSession) {
         val active = pairSession ?: return@LaunchedEffect
@@ -173,6 +226,9 @@ internal fun PrivatePortalDialogHost(
 
     val close = {
         pairSession = null
+        showLanQr = false
+        lanServer?.close()
+        lanServer = null
         uiState.open = false
     }
 
@@ -180,7 +236,7 @@ internal fun PrivatePortalDialogHost(
         onDismiss = close,
         title = stringResource(R.string.private_portal_title),
         body = stringResource(R.string.private_portal_dialog_body),
-        width = 920.mpx,
+        width = 940.mpx,
         buttons = {
             StageButton(
                 stringResource(R.string.common_cancel),
@@ -191,25 +247,29 @@ internal fun PrivatePortalDialogHost(
             StageButton(
                 stringResource(R.string.private_portal_pair_qr),
                 onClick = {
-                    val base = PrivatePortalPairing.deriveBaseUrl(urlDraft)
-                    when {
-                        urlDraft.isBlank() -> notice = noUrlMsg
-                        !PrivatePortalManifestParser.isValidManifestUrl(base) -> notice = badUrlMsg
-                        pairBusy -> Unit
-                        else -> {
-                            pairBusy = true
-                            notice = pairStartingMsg
-                            scope.launch {
-                                runCatching { sync.startPairing(base) }
-                                    .onSuccess {
-                                        notice = null
-                                        pairSession = it
-                                    }
-                                    .onFailure {
-                                        notice = it.message ?: "Error"
-                                    }
-                                pairBusy = false
-                            }
+                    val trimmed = urlDraft.trim()
+                    if (trimmed.isEmpty() || showLanQr) {
+                        pairSession = null
+                        notice = null
+                        showLanQr = true
+                    } else if (!PrivatePortalManifestParser.isValidManifestUrl(PrivatePortalPairing.deriveBaseUrl(trimmed))) {
+                        notice = badUrlMsg
+                    } else if (!pairBusy) {
+                        showLanQr = false
+                        pairBusy = true
+                        notice = pairStartingMsg
+                        scope.launch {
+                            runCatching { sync.startPairing(PrivatePortalPairing.deriveBaseUrl(trimmed)) }
+                                .onSuccess {
+                                    notice = null
+                                    pairSession = it
+                                }
+                                .onFailure {
+                                    // Fall back to LAN QR so the user can re-send URL cleanly.
+                                    notice = null
+                                    showLanQr = true
+                                }
+                            pairBusy = false
                         }
                     }
                 },
@@ -258,6 +318,37 @@ internal fun PrivatePortalDialogHost(
         },
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(10.mpx)) {
+            lanServer?.takeIf { showLanQr && pairSession == null }?.let { srv ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.mpx),
+                    horizontalArrangement = Arrangement.spacedBy(24.mpx),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    srv.qrBitmap?.let { bmp ->
+                        Box(
+                            Modifier.size(188.mpx).clip(RoundedCornerShape(16.mpx)).background(Color.White).padding(10.mpx),
+                        ) {
+                            Image(
+                                bitmap = bmp.asImageBitmap(),
+                                contentDescription = stringResource(R.string.private_portal_pair_qr_desc),
+                                contentScale = ContentScale.Fit,
+                            )
+                        }
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(8.mpx), modifier = Modifier.weight(1f)) {
+                        Text(
+                            stringResource(R.string.private_portal_lan_qr_hint),
+                            style = stageText(18, 600),
+                            color = StageColors.Text,
+                        )
+                        Text(
+                            srv.url.substringBefore("/p/"),
+                            style = stageText(15, 500),
+                            color = StageColors.Muted,
+                        )
+                    }
+                }
+            }
             pairSession?.let { active ->
                 val qrBmp = remember(active.pairUrl) { PrivatePortalPairing.renderQrBitmap(active.pairUrl, 360) }
                 Row(

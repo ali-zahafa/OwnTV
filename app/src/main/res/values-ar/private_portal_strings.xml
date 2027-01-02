@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="private_portal_title">صفحتي الخاصة للقوائم</string>
-    <string name="private_portal_description">اربط التلفزيون بأمان عبر QR أو اسحب قوائم Xtream وM3U وStalker من بوابة Ali TV Hub الخاصة بك.</string>
-    <string name="private_portal_search_keywords">خاصة صفحة قوائم playlist m3u xtream stalker اكستريم ستالكر مزامنة رابط qr ربط</string>
+    <string name="private_portal_description">امسح كود QR بجوالك لربط بوابة Ali TV Hub الخاصة بك — بدون كتابة أي حرف بالريموت.</string>
+    <string name="private_portal_search_keywords">خاصة صفحة قوائم playlist m3u xtream stalker اكستريم ستالكر مزامنة رابط qr ربط جوال</string>
 
-    <string name="private_portal_dialog_body">أدخل رابط بوابتك واضغط «ربط عبر QR» ثم امسح الكود بجوالك لتمنح التلفزيون مفتاح مزامنة خاصاً للقراءة فقط (يمكن إلغاؤه فوراً). لا يتم تخزين كلمة مرور الإدارة داخل التطبيق.</string>
+    <string name="private_portal_dialog_body">امسح كود الـ QR بكاميرا جوالك (نفس الواي فاي) لإرسال رابط بوابتك والموافقة بالبصمة — صفر كتابة بالريموت، وصفر كلمات مرور داخل التطبيق.</string>
     <string name="private_portal_url_label">رابط البوابة أو الـ Manifest</string>
     <string name="private_portal_url_placeholder">https://your-portal.workers.dev</string>
     <string name="private_portal_token_label">مفتاح الجهاز (يُملأ تلقائياً عبر QR)</string>
@@ -12,11 +12,13 @@
     <string name="private_portal_auto_sync">مزامنة تلقائية بعد التشغيل</string>
     <string name="private_portal_auto_sync_desc">تتأخر المزامنة قليلاً بعد فتح Ali TV حتى لا تبطّئ تشغيل أول قناة.</string>
 
-    <string name="private_portal_pair_qr">ربط عبر QR</string>
+    <string name="private_portal_pair_qr">ربط من الجوال (QR)</string>
     <string name="private_portal_pair_scan_hint">امسح الكود بكاميرا الجوال ووافق من بوابة Ali TV Hub</string>
+    <string name="private_portal_lan_qr_hint">1) امسح الكود بجوالك (نفس الواي فاي)  2) الصق رابط بوابتك  3) وافق من الجوال</string>
+    <string name="private_portal_lan_qr_failed">تعذّر تشغيل خادم QR المحلي — تأكد من اتصال الواي فاي</string>
     <string name="private_portal_pair_waiting">بانتظار موافقتك من الجوال…</string>
     <string name="private_portal_pair_approved">تم الربط! جارٍ مزامنة قوائمك…</string>
-    <string name="private_portal_pair_expired">انتهت صلاحية الكود — اضغط ربط عبر QR مجدداً</string>
+    <string name="private_portal_pair_expired">انتهت صلاحية الكود — اضغط ربط من الجوال (QR) مجدداً</string>
     <string name="private_portal_pair_starting">جارٍ تجهيز كود الربط…</string>
     <string name="private_portal_pair_qr_desc">رمز QR لربط هذا التلفزيون ببوابتك الخاصة</string>
 
@@ -27,7 +29,7 @@
     <string name="private_portal_status_idle">لم تتم المزامنة بعد</string>
     <string name="private_portal_status_ok">تمت المزامنة — جديد: %1$d · موجود: %2$d</string>
     <string name="private_portal_status_error">فشلت المزامنة: %1$s</string>
-    <string name="private_portal_status_no_url">أدخل رابط البوابة أولاً</string>
+    <string name="private_portal_status_no_url">أدخل رابط البوابة أولاً أو امسح كود الـ QR</string>
     <string name="private_portal_status_invalid_url">الرابط لازم يبدأ بـ https:// أو http://</string>
     <string name="private_portal_status_reset">تم تصفير السجل — المزامنة القادمة هتفحص كل القوائم</string>
 </resources>
