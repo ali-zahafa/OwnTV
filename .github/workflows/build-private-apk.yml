@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       publish_release:
-        description: 'Publish signed per-ABI APKs and SHA256SUMS to GitHub Releases'
+        description: 'Publish signed dual-ABI APK and SHA256SUMS to GitHub Releases'
         type: boolean
         default: false
 
@@ -97,7 +97,7 @@ jobs:
           echo "RELEASE_TAG=${RELEASE_TAG}" >> "$GITHUB_ENV"
           echo "Prepared Ali TV ${VERSION_NAME} (versionCode=${VERSION_CODE}, tag=${RELEASE_TAG})"
 
-      - name: Build per-ABI Release APKs (zero baked portal secrets)
+      - name: Build dual-ABI ARM Release APK (zero baked portal secrets)
         working-directory: OwnTV
         env:
           VERSION_NAME: ${{ env.VERSION_NAME }}
@@ -106,7 +106,7 @@ jobs:
         run: |
           chmod +x ./gradlew
           test -s "$KEYSTORE_FILE"
-          ./gradlew -Powntv.corePath=../OwnTV_Core -PabiSplit=true :app:assembleStandardRelease --no-daemon --no-configuration-cache --stacktrace
+          ./gradlew -Powntv.corePath=../OwnTV_Core :app:assembleStandardRelease --no-daemon --no-configuration-cache --stacktrace
 
       - name: Verify no portal URL or token leaked into BuildConfig
         run: |
@@ -122,28 +122,23 @@ jobs:
           fi
           echo "SECURITY OK: BuildConfig contains no private portal URL or token."
 
-      - name: Collect per-ABI APKs & generate SHA256SUMS
+      - name: Collect APK & generate SHA256SUMS
         run: |
           mkdir -p dist
           ls -la OwnTV/app/build/outputs/apk/standard/release/
-          ARM64=$(ls OwnTV/app/build/outputs/apk/standard/release/*arm64-v8a*.apk | head -n 1)
-          ARM32=$(ls OwnTV/app/build/outputs/apk/standard/release/*armeabi-v7a*.apk | head -n 1)
-          cp "$ARM64" dist/AliTV-arm64-v8a-release.apk
-          cp "$ARM32" dist/AliTV-armeabi-v7a-release.apk
-          (cd dist && sha256sum AliTV-arm64-v8a-release.apk AliTV-armeabi-v7a-release.apk > SHA256SUMS)
+          APK=$(ls OwnTV/app/build/outputs/apk/standard/release/*.apk | head -n 1)
+          cp "$APK" dist/AliTV-arm-release.apk
+          (cd dist && sha256sum AliTV-arm-release.apk > SHA256SUMS)
           cat dist/SHA256SUMS
-          SIZE64=$(du -h dist/AliTV-arm64-v8a-release.apk | awk '{print $1}')
-          SIZE32=$(du -h dist/AliTV-armeabi-v7a-release.apk | awk '{print $1}')
-          echo "SIZE64=$SIZE64" >> "$GITHUB_ENV"
-          echo "SIZE32=$SIZE32" >> "$GITHUB_ENV"
+          SIZE=$(du -h dist/AliTV-arm-release.apk | awk '{print $1}')
+          echo "APK_SIZE=$SIZE" >> "$GITHUB_ENV"
 
-      - name: Upload Ali TV APK Artifacts & SHA256SUMS
+      - name: Upload Ali TV APK Artifact & SHA256SUMS
         uses: actions/upload-artifact@v4
         with:
           name: AliTV-release-apks
           path: |
-            dist/AliTV-arm64-v8a-release.apk
-            dist/AliTV-armeabi-v7a-release.apk
+            dist/AliTV-arm-release.apk
             dist/SHA256SUMS
           retention-days: 90
 
@@ -154,28 +149,24 @@ jobs:
         run: |
           TAG="${RELEASE_TAG}"
           if [ "$SIGN_MODE" = "custom" ]; then
-            SIGN_NOTE="Signed with your repository release keystore."
+            SIGN_NOTE="Signed with your repository release keystore (v1+v2 signing)."
           else
             SIGN_NOTE="Signed with a temporary self-signed key."
           fi
           cat <<EOF > "$RUNNER_TEMP/release-notes.md"
-          Ali TV ${VERSION_NAME} — Per-ABI R8-shrunk Android TV Release APKs (minSdk 26) + SHA256SUMS.
+          Ali TV ${VERSION_NAME} — Dual-ABI ARM Release APK (arm64-v8a + armeabi-v7a, minSdk 26, size: ${APK_SIZE}) + SHA256SUMS.
 
-          - \`AliTV-arm64-v8a-release.apk\` (${SIZE64}) — modern Android TV / Fire TV / Shield TV 64-bit
-          - \`AliTV-armeabi-v7a-release.apk\` (${SIZE32}) — older 32-bit Android TV devices
-          - \`SHA256SUMS\` — verified automatically by the in-app updater before install
-
-          Security: **zero portal URL or token baked into BuildConfig.** Pair your TV securely via QR code in Settings → Private Playlist Hub.
+          - Uses the exact same dual-ABI packaging as v5.2.15 and upstream v5.3.0 (compatible with both 32-bit Xiaomi TV Box S 2nd Gen and 64-bit Android TV devices, and upgrades directly via the in-app updater).
+          - Security: **zero portal URL or token baked into BuildConfig.** Pair your TV securely via QR code in Settings -> Private Playlist Hub.
 
           ${SIGN_NOTE}
           EOF
           sed -i 's/^          //' "$RUNNER_TEMP/release-notes.md"
           gh release create "$TAG" \
-            dist/AliTV-arm64-v8a-release.apk \
-            dist/AliTV-armeabi-v7a-release.apk \
+            dist/AliTV-arm-release.apk \
             dist/SHA256SUMS \
             --repo "${{ github.repository }}" \
             --target "${{ github.sha }}" \
             --latest \
-            --title "Ali TV v${VERSION_NAME} (arm64: ${SIZE64}, arm32: ${SIZE32})" \
+            --title "Ali TV v${VERSION_NAME} (${APK_SIZE})" \
             --notes-file "$RUNNER_TEMP/release-notes.md"

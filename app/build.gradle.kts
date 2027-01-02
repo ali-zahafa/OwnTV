@@ -177,6 +177,8 @@ android {
                 storePassword = signingValue("KEYSTORE_PASSWORD", "owntv.keystorePassword")
                 keyAlias = signingValue("KEY_ALIAS", "owntv.keyAlias")
                 keyPassword = signingValue("KEY_PASSWORD", "owntv.keyPassword")
+                enableV1Signing = true
+                enableV2Signing = true
             }
         }
     }
